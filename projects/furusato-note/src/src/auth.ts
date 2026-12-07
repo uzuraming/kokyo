@@ -9,6 +9,7 @@ import {
 const SESSION_COOKIE = 'sid';
 const SIGNUP_COOKIE = 'signup';
 const STATE_COOKIE = 'oauth_state';
+const NEXT_COOKIE = 'next';
 const SESSION_TTL = 30 * DAY;
 const SIGNUP_TTL = 30 * 60;
 
@@ -52,6 +53,23 @@ export const sameOrigin: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
+/** ログイン後に戻る先。自分のサイト内のパスだけ受け付ける（オープンリダイレクト対策） */
+export function safeNext(v: string | undefined | null): string | null {
+  if (!v || v.length > 300 || !v.startsWith('/') || v.startsWith('//') || v.startsWith('/\\')) return null;
+  return v;
+}
+
+function rememberNext(c: Context<AppEnv>) {
+  const next = safeNext(c.req.query('next'));
+  if (next) putCookie(c, NEXT_COOKIE, next, SIGNUP_TTL);
+}
+
+function takeNext(c: Context<AppEnv>): string | null {
+  const next = safeNext(getCookie(c, NEXT_COOKIE));
+  deleteCookie(c, NEXT_COOKIE, { path: '/' });
+  return next;
+}
+
 async function startSession(c: Context<AppEnv>, userId: string) {
   const token = randomToken();
   await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)')
@@ -68,14 +86,14 @@ async function finishLogin(c: Context<AppEnv>, provider: 'google', sub: string) 
 
   if (found) {
     await startSession(c, found.id);
-    return c.redirect('/');
+    return c.redirect(takeNext(c) ?? '/app');
   }
   const ticket = randomToken();
   await c.env.DB.prepare(
     'INSERT INTO signup_tickets (id, provider, provider_sub, expires_at) VALUES (?, ?, ?, ?)',
   ).bind(await sha256hex(ticket), provider, sub, now() + SIGNUP_TTL).run();
   putCookie(c, SIGNUP_COOKIE, ticket, SIGNUP_TTL);
-  return c.redirect('/register');
+  return c.redirect('/app/register'); // 戻り先（next）は登録が終わるまで持ち越す
 }
 
 // ---- ルート ---------------------------------------------------------
@@ -86,6 +104,7 @@ authRoutes.get('/google', (c) => {
   if (!c.env.GOOGLE_CLIENT_ID) bad('Google ログインが設定されていません', 404);
   const state = randomToken();
   putCookie(c, STATE_COOKIE, state, 10 * 60);
+  rememberNext(c);
   const params = new URLSearchParams({
     client_id: c.env.GOOGLE_CLIENT_ID,
     redirect_uri: `${c.env.APP_ORIGIN}/auth/google/callback`,
@@ -132,6 +151,7 @@ authRoutes.get('/google/callback', async (c) => {
 authRoutes.get('/dev-login', async (c) => {
   if (c.env.DEV_LOGIN !== '1') bad('見つかりません', 404);
   const name = c.req.query('as') ?? 'dev';
+  rememberNext(c);
   return finishLogin(c, 'google', `dev:${name}`);
 });
 
@@ -179,5 +199,5 @@ export async function register(c: Context<AppEnv>) {
   }
   deleteCookie(c, SIGNUP_COOKIE, { path: '/' });
   await startSession(c, id);
-  return c.json({ id, nickname, hometown_pref: hometown, city_code: city, kind }, 201);
+  return c.json({ id, nickname, hometown_pref: hometown, city_code: city, kind, next: takeNext(c) }, 201);
 }

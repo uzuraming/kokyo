@@ -6,6 +6,8 @@ import { postRoutes } from './routes/posts';
 import { moderationRoutes } from './routes/moderation';
 import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
+import { boardRoutes } from './routes/board';
+import { pageRoutes } from './pages/routes';
 import { now, DAY, CITY_CHANGE_INTERVAL } from './lib/util';
 
 const app = new Hono<AppEnv>();
@@ -33,8 +35,11 @@ api.route('/', postRoutes);
 api.route('/', moderationRoutes);
 api.route('/', accountRoutes);
 api.route('/', adminRoutes);
+api.route('/', boardRoutes);
 
 app.route('/api', api);
+// 検索エンジンに見せる公開ページ（SSR）
+app.route('/', pageRoutes);
 
 app.notFound((c) => c.json({ error: '見つかりません' }, 404));
 app.onError((err, c) => {

@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv, User } from '../types';
 import { requireUser } from '../auth';
 import { bad, now, oneOf } from '../lib/util';
+import { removeBoardReply } from './board';
 
 // 通報の管理（role = 'admin' のユーザーだけ）
 // 管理者は DB で直接 role を変える：
@@ -16,14 +17,20 @@ function requireAdmin(c: Context<AppEnv>): User {
   return me;
 }
 
+type TargetType = 'post' | 'reply' | 'user' | 'board_thread' | 'board_reply';
 type ReportRow = {
-  id: string; target_type: 'post' | 'reply' | 'user'; target_id: string;
+  id: string; target_type: TargetType; target_id: string;
   reason: string; note: string | null; status: string; created_at: number;
   handled_at: number | null;
   reporter_id: string; reporter_nickname: string;
   target_body: string | null; target_deleted_at: number | null;
   target_user_id: string | null; target_nickname: string | null; target_user_status: string | null;
-  target_post_id: string | null; same_target_open: number;
+  target_post_id: string | null; target_thread_id: string | null; same_target_open: number;
+};
+
+/** 対象の投稿者（ユーザーの通報ならその人）を引く表 */
+const AUTHOR_TABLE: Record<Exclude<TargetType, 'user'>, string> = {
+  post: 'posts', reply: 'replies', board_thread: 'board_threads', board_reply: 'board_replies',
 };
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -35,19 +42,24 @@ adminRoutes.get('/admin/reports', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT r.id, r.target_type, r.target_id, r.reason, r.note, r.status, r.created_at, r.handled_at,
             r.reporter_id, ru.nickname AS reporter_nickname,
-            COALESCE(p.body, rp.body)              AS target_body,
-            COALESCE(p.deleted_at, rp.deleted_at)  AS target_deleted_at,
+            COALESCE(p.body, rp.body, bt.title || '\n' || bt.body, br.body)            AS target_body,
+            COALESCE(p.deleted_at, rp.deleted_at, bt.deleted_at, br.deleted_at)   AS target_deleted_at,
             tu.id AS target_user_id, tu.nickname AS target_nickname, tu.status AS target_user_status,
             COALESCE(p.id, rp.post_id)             AS target_post_id,
+            COALESCE(bt.id, br.thread_id)          AS target_thread_id,
             (SELECT COUNT(*) FROM reports o
               WHERE o.target_type = r.target_type AND o.target_id = r.target_id AND o.status = 'open') AS same_target_open
        FROM reports r
        JOIN users ru ON ru.id = r.reporter_id
        LEFT JOIN posts p    ON r.target_type = 'post'  AND p.id = r.target_id
        LEFT JOIN replies rp ON r.target_type = 'reply' AND rp.id = r.target_id
+       LEFT JOIN board_threads bt ON r.target_type = 'board_thread' AND bt.id = r.target_id
+       LEFT JOIN board_replies br ON r.target_type = 'board_reply'  AND br.id = r.target_id
        LEFT JOIN users tu   ON tu.id = CASE r.target_type
                                          WHEN 'post'  THEN p.user_id
                                          WHEN 'reply' THEN rp.user_id
+                                         WHEN 'board_thread' THEN bt.user_id
+                                         WHEN 'board_reply'  THEN br.user_id
                                          ELSE r.target_id END
       WHERE r.status = ?
       ORDER BY r.created_at ${status === 'open' ? 'ASC' : 'DESC'}
@@ -61,6 +73,8 @@ adminRoutes.get('/admin/reports', async (c) => {
         type: r.target_type,
         id: r.target_id,
         post_id: r.target_post_id,
+        // 対象を開く URL（タイムラインの投稿はアプリ内、掲示板は公開ページ）
+        url: r.target_post_id ? `/app/posts/${r.target_post_id}` : r.target_thread_id ? `/t/${r.target_thread_id}` : null,
         body: r.target_body,
         removed: r.target_deleted_at !== null,
         user: r.target_user_id
@@ -90,7 +104,7 @@ adminRoutes.post('/admin/reports/:id', async (c) => {
 
   const db = c.env.DB;
   const report = await db.prepare('SELECT target_type, target_id, status FROM reports WHERE id = ?')
-    .bind(c.req.param('id')).first<{ target_type: 'post' | 'reply' | 'user'; target_id: string; status: string }>();
+    .bind(c.req.param('id')).first<{ target_type: TargetType; target_id: string; status: string }>();
   if (!report) bad('通報が見つかりません', 404);
   if (report.status !== 'open') bad('この通報は処理済みです', 409);
 
@@ -110,6 +124,12 @@ adminRoutes.post('/admin/reports/:id', async (c) => {
           db.prepare('UPDATE posts SET solved_reply_id = NULL WHERE id = ? AND solved_reply_id = ?').bind(r.post_id, report.target_id),
         );
       }
+    } else if (report.target_type === 'board_thread') {
+      stmts.push(db.prepare('UPDATE board_threads SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').bind(t, report.target_id));
+    } else if (report.target_type === 'board_reply') {
+      const r = await db.prepare('SELECT thread_id FROM board_replies WHERE id = ? AND deleted_at IS NULL')
+        .bind(report.target_id).first<{ thread_id: string }>();
+      if (r) stmts.push(...removeBoardReply(db, report.target_id, r.thread_id));
     } else {
       bad('ユーザーの通報では、投稿の削除ではなく利用停止を選んでください');
     }
@@ -119,7 +139,7 @@ adminRoutes.post('/admin/reports/:id', async (c) => {
     let userId: string | null = null;
     if (report.target_type === 'user') userId = report.target_id;
     else {
-      const table = report.target_type === 'post' ? 'posts' : 'replies';
+      const table = AUTHOR_TABLE[report.target_type];
       const row = await db.prepare(`SELECT user_id FROM ${table} WHERE id = ?`).bind(report.target_id).first<{ user_id: string }>();
       userId = row?.user_id ?? null;
     }

@@ -32,7 +32,7 @@ export const POST_TYPES = ['note', 'deal', 'issue'] as const; // 'shop' は事�
 export const AUDIENCES = ['city', 'hometown'] as const;
 export const CATEGORIES = ['snow', 'hospital', 'procedure', 'money', 'childcare', 'life'] as const;
 export const REACTIONS = ['wakaru', 'otsukare'] as const;
-export const REPORT_TARGETS = ['post', 'reply', 'user'] as const;
+export const REPORT_TARGETS = ['post', 'reply', 'user', 'board_thread', 'board_reply'] as const;
 export const REPORT_REASONS = ['spam', 'ad_disguised', 'harassment', 'personal_info', 'self_harm', 'other'] as const;
 
 export function oneOf<T extends string>(value: unknown, list: readonly T[], name: string): T {

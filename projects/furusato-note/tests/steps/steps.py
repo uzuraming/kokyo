@@ -8,8 +8,10 @@
   python3 bdd/run.py --features projects/furusato-note/02-behavior --steps projects/furusato-note/tests/steps
 """
 import datetime
+import html as html_lib
 import http.cookiejar
 import json
+import re
 import os
 import sys
 import time
@@ -49,9 +51,16 @@ def q(name):
 
 # ---- HTTP クライアント（ユーザーごとに Cookie を持つ） ------------------------------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """リダイレクト先を確かめるため、追いかけずに 3xx をそのまま返す"""
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class Response:
-    def __init__(self, status, body, content_type):
+    def __init__(self, status, body, content_type, headers=None):
         self.status = status
+        self.headers = headers
         self.raw = body
         self.content_type = content_type or ""
         try:
@@ -72,9 +81,10 @@ class Client:
         self.server = server
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.no_redirect = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar), _NoRedirect)
         self.id = None
 
-    def request(self, method, path, body=None, origin=None):
+    def request(self, method, path, body=None, origin=None, follow=True):
         headers = {}
         data = None
         if body is not None:
@@ -83,17 +93,21 @@ class Client:
         if method not in ("GET", "HEAD"):
             headers["Origin"] = origin or self.server.base_url
         req = urllib.request.Request(self.server.base_url + path, data=data, method=method, headers=headers)
+        opener = self.opener if follow else self.no_redirect
         try:
-            with self.opener.open(req, timeout=30) as r:
-                return Response(r.status, r.read().decode("utf-8", "replace"), r.headers.get("Content-Type"))
+            with opener.open(req, timeout=30) as r:
+                return Response(r.status, r.read().decode("utf-8", "replace"), r.headers.get("Content-Type"), r.headers)
         except urllib.error.HTTPError as e:
-            return Response(e.code, e.read().decode("utf-8", "replace"), e.headers.get("Content-Type"))
+            return Response(e.code, e.read().decode("utf-8", "replace"), e.headers.get("Content-Type"), e.headers)
 
     def get(self, path):
         return self.request("GET", path)
 
-    def dev_login(self, name):
-        return self.get("/auth/dev-login?" + urllib.parse.urlencode({"as": name}))
+    def dev_login(self, name, next_path=None):
+        qs = {"as": name}
+        if next_path:
+            qs["next"] = next_path
+        return self.get("/auth/dev-login?" + urllib.parse.urlencode(qs))
 
 
 # ---- シナリオの状態 ------------------------------------------------------------
@@ -108,6 +122,8 @@ def srv(ctx):
         ctx.posts = {}      # 本文 → 投稿ID
         ctx.authors = {}    # 本文 → 投稿者名
         ctx.replies = {}    # 本文 → (返信ID, 投稿ID)
+        ctx.threads = {}    # 掲示板のタイトル → スレッドID
+        ctx.board_replies = {}  # 掲示板の返信本文 → (返信ID, スレッドID)
         ctx.res = None
     return get_server()
 
@@ -133,9 +149,9 @@ def today_jst(offset_days=0):
     return (t + datetime.timedelta(days=offset_days)).strftime("%Y-%m-%d")
 
 
-def register(ctx, name, city_code, pref_code, kind, is_adult=True):
+def register(ctx, name, city_code, pref_code, kind, is_adult=True, next_path=None):
     c = Client(srv(ctx))
-    c.dev_login(name)
+    c.dev_login(name, next_path)
     res = c.request("POST", "/api/register", {
         "nickname": name, "hometown_pref": pref_code, "city_code": city_code,
         "kind": kind, "is_adult": is_adult,
@@ -587,8 +603,196 @@ def _(ctx, path):
     ctx.res = Client(srv(ctx)).get(path)
 
 
-@then(r'画面が表示される')
+@then(r'アプリが表示される')
 def _(ctx):
     assert ctx.res.status == 200, ctx.res
     assert "text/html" in ctx.res.content_type, ctx.res.content_type
     assert '<div id="app">' in ctx.res.raw and "/app.js" in ctx.res.raw
+
+
+@then(r'検索エンジンには載らない')
+def _(ctx):
+    assert is_noindex(ctx.res.raw), "noindex のはず"
+
+
+# ---- 公開掲示板（SSR） ----------------------------------------------------------
+
+REGION_SLUGS = {"北海道": "hokkaido", "東北": "tohoku", "関東": "kanto", "中部": "chubu",
+                "近畿": "kinki", "中国": "chugoku", "四国": "shikoku", "九州・沖縄": "kyushu"}
+_PREF_SLUGS = (
+    "hokkaido aomori iwate miyagi akita yamagata fukushima ibaraki tochigi gunma saitama chiba tokyo kanagawa "
+    "niigata toyama ishikawa fukui yamanashi nagano gifu shizuoka aichi mie shiga kyoto osaka hyogo nara wakayama "
+    "tottori shimane okayama hiroshima yamaguchi tokushima kagawa ehime kochi fukuoka saga nagasaki kumamoto oita "
+    "miyazaki kagoshima okinawa"
+).split()
+PREF_SLUGS = {name: _PREF_SLUGS[int(code) - 1] for name, code in PREFS.items()}
+
+
+def origin_slug(target):
+    """「四国全体」→ shikoku、「高知県」→ kochi"""
+    if target.endswith("全体"):
+        return REGION_SLUGS[target[:-2]]
+    return PREF_SLUGS[target]
+
+
+def is_noindex(html):
+    return bool(re.search(r'<meta name="robots" content="[^"]*noindex', html))
+
+
+def page_text(ctx):
+    return html_lib.unescape(ctx.res.raw)
+
+
+def json_ld(ctx):
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', ctx.res.raw, re.S)
+    return [json.loads(b) for b in blocks]
+
+
+def thread_id(ctx, title):
+    assert title in ctx.threads, f"スレッド「{title}」がありません"
+    return ctx.threads[title]
+
+
+def new_thread(ctx, client, region, pref, target, kind, title):
+    # 掲示板は「地域 × 住んでいる都道府県」。region は読みやすさのための表記で、送るのは target の出身地
+    assert target == f"{region}全体" or PREF_SLUGS[target], target
+    res = client.request("POST", "/api/board/threads", {
+        "origin": origin_slug(target), "to": PREF_SLUGS[pref],
+        "kind": {"質問": "question", "話題": "talk"}[kind], "title": title, "body": f"{title} の本文",
+    })
+    if res.status == 201:
+        ctx.threads[title] = res.data["id"]
+    ctx.res = res
+    return res
+
+
+@when(rf'だれかが 出身地 {q("frm")} と 住んでいるところ {q("to")} で検索する')
+def _(ctx, frm, to):
+    ctx.res = Client(srv(ctx)).request("GET", "/search?" + urllib.parse.urlencode({"from": frm, "to": to}), follow=False)
+
+
+@then(rf'{q("path")} に移動する')
+def _(ctx, path):
+    assert ctx.res.status == 302, ctx.res
+    loc = urllib.parse.urlparse(ctx.res.headers["Location"]).path
+    assert loc == path, loc
+
+
+@when(rf'だれかが {q("path")} を開く')
+def _(ctx, path):
+    ctx.res = Client(srv(ctx)).get(path)
+
+
+@when(rf'だれかが 質問 {q("title")} を開く')
+def _(ctx, title):
+    ctx.res = Client(srv(ctx)).get(f"/t/{thread_id(ctx, title)}")
+
+
+@then(r'ページは (?P<status>\d{3}) である')
+def _(ctx, status):
+    assert ctx.res.status == int(status), ctx.res
+
+
+@when(rf'{q("name")} が {q("region")} 出身・{q("pref")} 在住の掲示板に {q("target")} 向けの(?P<kind>質問|話題) {q("title")} を(?P<mode>立てる|立てている)')
+def _(ctx, name, region, pref, target, kind, title, mode):
+    res = new_thread(ctx, user(ctx, name), region, pref, target, kind, title)
+    if mode == "立てている":
+        expect_ok(res)
+
+
+@when(rf'ログインしていない人が {q("region")} 出身・{q("pref")} 在住の掲示板に質問 {q("title")} を立てようとする')
+def _(ctx, region, pref, title):
+    new_thread(ctx, Client(srv(ctx)), region, pref, f"{region}全体", "質問", title)
+
+
+@when(rf'{q("name")} が {q("region")} 出身・{q("pref")} 在住の掲示板に {q("target")} 向けの話題を (?P<n>\d+) 件続けて立てる')
+def _(ctx, name, region, pref, target, n):
+    ctx.results = [new_thread(ctx, user(ctx, name), region, pref, target, "話題", f"初期データ {i + 1}") for i in range(int(n))]
+
+
+@then(r'(?P<n>\d+) 件とも受け付けられる')
+def _(ctx, n):
+    assert len(ctx.results) == int(n)
+    for r in ctx.results:
+        expect_ok(r)
+
+
+@then(rf'ページのタイトルに {q("text")} が含まれる')
+def _(ctx, text):
+    assert ctx.res.status == 200, ctx.res
+    m = re.search(r"<title>(.*?)</title>", ctx.res.raw, re.S)
+    assert m and text in html_lib.unescape(m.group(1)), m and m.group(1)
+
+
+@then(rf'ページに {q("text")} (?:が|は)(?P<shown>表示される|表示されない)')
+def _(ctx, text, shown):
+    assert ctx.res.status == 200, ctx.res
+    assert (text in page_text(ctx)) == (shown == "表示される"), f"「{text}」が{shown}はず"
+
+
+@then(r'ページは検索エンジンに(?P<ok>載る|載らない)')
+def _(ctx, ok):
+    assert ctx.res.status == 200, ctx.res
+    assert is_noindex(ctx.res.raw) == (ok == "載らない"), f"検索エンジンに{ok}はず"
+
+
+@then(rf'ページの構造化データは {q("type")} である')
+def _(ctx, type):
+    types = [d.get("@type") for d in json_ld(ctx)]
+    assert type in types, types
+
+
+@then(rf'ページの構造化データの採用された回答は {q("text")} である')
+def _(ctx, text):
+    qa = next(d for d in json_ld(ctx) if d.get("@type") == "QAPage")
+    accepted = qa["mainEntity"].get("acceptedAnswer")
+    assert accepted and accepted["text"] == text, qa
+
+
+@then(rf'サイトマップに {q("path")} (?:が|は)(?P<inc>含まれる|含まれない)')
+def _(ctx, path, inc):
+    res = Client(srv(ctx)).get("/sitemap.xml")
+    assert res.status == 200, res
+    locs = [urllib.parse.urlparse(u).path for u in re.findall(r"<loc>(.*?)</loc>", res.raw)]
+    assert (path in locs) == (inc == "含まれる"), locs
+
+
+@when(rf'{q("name")} が 質問 {q("title")} に {q("body")} と回答する')
+def _(ctx, name, title, body):
+    tid = thread_id(ctx, title)
+    res = expect_ok(user(ctx, name).request("POST", f"/api/board/threads/{tid}/replies", {"body": body}))
+    ctx.board_replies[body] = (res.data["id"], tid)
+
+
+@when(rf'{q("name")} が 掲示板の回答 {q("body")} を解決につながった回答に選ぶ')
+def _(ctx, name, body):
+    rid, tid = ctx.board_replies[body]
+    ctx.res = expect_ok(user(ctx, name).request("POST", f"/api/board/threads/{tid}/solve", {"reply_id": rid}))
+
+
+@when(rf'{q("name")} が 掲示板の {q("title")} を "(?P<reason>[a-z_]+)" で通報している')
+def _(ctx, name, title, reason):
+    expect_ok(user(ctx, name).request("POST", "/api/reports", {
+        "target_type": "board_thread", "target_id": thread_id(ctx, title), "reason": reason}))
+
+
+@when(rf'{q("name")} が 掲示板の {q("title")} への通報を (?P<action>削除して利用停止|削除|利用停止|却下) で処理する')
+def _(ctx, name, title, action):
+    rows = db_exec(ctx, "SELECT id FROM reports WHERE target_type = 'board_thread' AND target_id = ? AND status = 'open'", thread_id(ctx, title))
+    assert rows, "未処理の通報がありません"
+    ctx.res = expect_ok(user(ctx, name).request("POST", f"/api/admin/reports/{rows[0][0]}", ADMIN_ACTIONS[action]))
+
+
+@given(rf'{q("name")} が {q("next")} からログインして {q("city")} に住む {q("pref")} 出身の(?P<kind>移住組|学生)として登録する')
+def _(ctx, name, next, city, pref, kind):
+    expect_ok(register(ctx, name, CITIES[city], PREFS[pref], KINDS[kind], next_path=next))
+
+
+@then(rf'戻り先は {q("path")} である')
+def _(ctx, path):
+    assert ctx.res.data.get("next") == path, ctx.res
+
+
+@then(r'戻り先は指定されない')
+def _(ctx):
+    assert ctx.res.data.get("next") is None, ctx.res

@@ -1,6 +1,9 @@
 # ふるさとノート（仮称）
 
-故郷を離れて暮らす人（移住組・学生）向けSNSのAPI。Cloudflare Workers + D1 + Hono。
+故郷を離れて暮らす人（移住組・学生）向けSNS。Cloudflare Workers + D1 + Hono。
+
+- **公開掲示板**（`/`, `/from/<出身地>/to/<都道府県>`, `/t/<id>`）: ログインなしで読める SSR ページ。検索エンジン向け
+- **アプリ**（`/app`）: ログイン後のタイムライン。同じ市・同じ出身地の人だけに届く（公開しない）
 
 ## ローカルで動かす
 
@@ -13,9 +16,9 @@ npm run dev                           # http://localhost:8787
 
 Google の設定がなくても、開発用ログインで試せます。
 
-1. ブラウザで `http://localhost:8787/` を開き、「開発用ログイン」に名前を入れる
-   （`/auth/dev-login?as=taro` を直接開いても同じ。`as` を変えると別ユーザー）
-2. 初回はプロフィール登録画面に進むので、登録するとタイムラインが開く
+1. ブラウザで `http://localhost:8787/app` を開き、「開発用ログイン」に名前を入れる
+   （`/auth/dev-login?as=taro` を直接開いても同じ。`as` を変えると別ユーザー。公開ページのヘッダーの「開発用」でも入れる）
+2. 初回はプロフィール登録画面に進むので、登録するとタイムライン（または見ていた公開ページ）が開く
 
 管理者（通報の管理画面）を試すときは、ローカル D1 で role を変える:
 
@@ -37,6 +40,19 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 npm run deploy
 ```
 
+公開したら Google Search Console にサイトを登録し、`<APP_ORIGIN>/sitemap.xml` を送信する。
+
+### 初期データ（運営の投稿）を入れる
+
+1. 本番で Google ログインし、プロフィールを登録する
+2. そのユーザーを管理者にする
+   ```bash
+   npx wrangler d1 execute furusato-note-db --remote \
+     --command "UPDATE users SET role = 'admin' WHERE nickname = '<ニックネーム>'"
+   ```
+3. 公開ページ（例: `/from/shikoku/to/tokyo`）の「この掲示板に書きこむ」から投稿する。
+   管理者は連投・リンクの制限を受けず、投稿には「運営」と表示される
+
 Google Cloud Console で OAuth クライアント（ウェブアプリ）を作り、
 承認済みリダイレクト URI に `<APP_ORIGIN>/auth/google/callback` を登録します。
 スコープは `openid` だけで、メールアドレスも名前も受け取りません。
@@ -49,6 +65,11 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 | GET | /auth/dev-login?as=名前 | 開発用ログイン（DEV_LOGIN=1 のときだけ） |
 | POST | /auth/logout | ログアウト |
 | GET | /api/me | ログイン中のユーザー（未ログインなら `user: null`） |
+| POST | /api/board/threads | 公開掲示板にスレッドを立てる `{origin, to, kind: question\|talk, title, body}`（origin は地域か県の slug、to は県の slug） |
+| DELETE | /api/board/threads/:id | 自分のスレッドを削除 |
+| POST | /api/board/threads/:id/replies | 返信・回答 `{body}` |
+| DELETE | /api/board/replies/:id | 自分の返信を削除 |
+| POST | /api/board/threads/:id/solve | 質問を解決済みにする `{reply_id}`（`null` で取り消し） |
 | POST | /api/register | プロフィール登録 `{nickname, hometown_pref, city_code, kind, is_adult}` |
 | GET | /api/feed?scope=city\|hometown&kind=&cursor= | タイムライン（20件ずつ） |
 | GET | /api/issues?status=open\|solved&category=&cursor= | 同じ街の困りごと一覧 |
@@ -68,20 +89,43 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 | POST | /api/admin/reports/:id | 通報の処理 `{action: resolve\|dismiss, remove_content?, suspend_user?}`。同じ対象への未処理の通報はまとめて処理 |
 | POST | /api/admin/users/:id/reinstate | 利用停止の解除（管理者のみ） |
 
-## 画面
+## 公開ページ（SSR・検索エンジン向け）
 
-`public/` にビルド不要の素の JS（ES modules）で作っている。利用者の入力は必ず `textContent` で表示する。
+`src/pages/` で Hono JSX を使ってサーバー側で HTML を作る。書きこみ操作だけ `public/board.js` が受け持つ。
+
+| パス | ページ | 検索に載せる条件 |
+|---|---|---|
+| / | トップ（出身地 × 住んでいる都道府県の検索フォーム、新着、にぎわっている掲示板） | 常に |
+| /search?from=&to= | 検索 → 掲示板の URL へ 302 | 載せない（robots.txt） |
+| /from/:地域/to/:県 | 地域 × 都道府県の掲示板（例: `/from/shikoku/to/hokkaido`）。県単位の話題も含む | スレッドが1件以上 |
+| /from/:県/to/:県 | 都道府県 × 都道府県の掲示板（例: `/from/kochi/to/hokkaido`）。その地域全体の話題もあわせて表示 | **その県の**スレッドが1件以上（地域の話題だけでは載せない） |
+| /to/:県 | 住んでいる都道府県のハブ | 掲示板が1つ以上 |
+| /from/:地域 または /from/:県 | 出身地のハブ | 掲示板が1つ以上 |
+| /t/:id | 質問・話題（質問は QAPage、話題は DiscussionForumPosting の構造化データ） | 常に |
+| /sitemap.xml, /robots.txt | 上の「載せる」ページだけを列挙 / `/app` `/api` `/auth` `/search` を除外 | — |
+
+- 地方区分は8区分（北海道・東北・関東・中部・近畿・中国・四国・九州沖縄）。北海道は地域＝県なので `/from/hokkaido` は県として扱う
+- 出身地と同じ県の組み合わせ（`/from/hokkaido/to/hokkaido`）は 404
+- 中身のないページは `noindex, follow`。しきい値は `src/pages/data.ts` の `INDEX_MIN_THREADS`
+- 公開ページには投稿者のニックネームと区分（移住組/学生）だけを出し、住んでいる市は出さない
+- ログイン中はブロックした相手の投稿を出さない。そのため HTML はキャッシュさせない（`no-cache` / `private, no-store`）
+
+## アプリ（/app、ログイン後）
+
+`public/` にビルド不要の素の JS（ES modules）で作っている。利用者の入力は必ず `textContent` で表示する。検索には載せない（`noindex`）。
 
 | パス | 画面 |
 |---|---|
-| / | 同じ街のタイムライン（未ログインならログイン画面） |
-| /hometown | 同郷のタイムライン |
-| /issues | 同じ街の困りごと一覧（受付中 / 解決、カテゴリで絞り込み） |
-| /new | 投稿する（ひとこと / お得情報 / 困りごと） |
-| /posts/:id | 投稿の詳細・返信・解決にする |
-| /me | マイページ（引っ越し、ブロック解除、ログアウト） |
-| /register | プロフィール登録 |
-| /admin | 通報の管理（管理者のみ） |
+| /app | 同じ街のタイムライン（未ログインならログイン画面） |
+| /app/hometown | 同郷のタイムライン |
+| /app/issues | 同じ街の困りごと一覧（受付中 / 解決、カテゴリで絞り込み） |
+| /app/new | 投稿する（ひとこと / お得情報 / 困りごと） |
+| /app/posts/:id | 投稿の詳細・返信・解決にする |
+| /app/me | マイページ（引っ越し、ブロック解除、ログアウト） |
+| /app/register | プロフィール登録 |
+| /app/admin | 通報の管理（管理者のみ。掲示板の通報も含む） |
+
+ログインは `/auth/google?next=<戻り先>` で、登録が済むと戻り先（自分のサイト内のパスだけ）に戻る。
 
 ## 決めてあるルール
 
@@ -95,6 +139,9 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 - 期限切れのお得情報は、毎日の掃除の前でも一覧・詳細に出さない
 - 引っ越し（住んでいる市の変更）は30日に1回まで。過去の投稿は投稿したときの街に残る
 - 通報の処理は同じ対象への未処理の通報をまとめて同じ結果にする。管理者自身・他の管理者は利用停止にできない
+- 公開掲示板は誰でも読めるが、書きこめるのはログインした人だけ。出身地・住んでいる県が違う人でも書ける
+- スレッドはタイムラインの投稿と合わせて1時間に10件まで、掲示板の返信は1時間に30件まで。管理者は制限なし（「運営」と表示）
+- 掲示板の本文は2000字、返信は1000字、タイトルは60字まで
 
 ## コード構成
 
@@ -105,9 +152,12 @@ src/routes/posts.ts      タイムライン、困りごと、投稿、返信、�
 src/routes/moderation.ts 通報、ブロック
 src/routes/account.ts    引っ越し、ブロック一覧
 src/routes/admin.ts      通報の管理（管理者のみ）
+src/routes/board.ts      公開掲示板の書きこみ API
+src/pages/               公開ページの SSR（routes.tsx / layout.tsx / data.ts）
+src/lib/geo.ts           都道府県・地方区分・URL の slug
 src/lib/util.ts          入力チェックと共通処理
-migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理）
-public/                  画面（index.html / app.js / labels.js / style.css）
+migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理、0003 公開掲示板）
+public/                  アプリ（index.html / app.js / labels.js）、公開ページ用の board.js、共通の style.css
 ```
 
 ## テスト

@@ -155,8 +155,10 @@ postRoutes.post('/posts', async (c) => {
   const category = type === 'issue' ? oneOf(b.category, CATEGORIES, 'カテゴリ') : null;
   const expiresAt = type === 'deal' ? endOfDayJst(b.expires_on) : null;
 
+  // 公開掲示板のスレッドと合わせて数える
   const recent = await c.env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM posts WHERE user_id = ? AND created_at > ?',
+    `SELECT (SELECT COUNT(*) FROM posts WHERE user_id = ?1 AND created_at > ?2)
+          + (SELECT COUNT(*) FROM board_threads WHERE user_id = ?1 AND created_at > ?2) AS n`,
   ).bind(me.id, now() - 3600).first<{ n: number }>();
   if ((recent?.n ?? 0) >= POSTS_PER_HOUR) bad('短時間に投稿しすぎです。しばらくしてからもう一度お試しください', 429);
 

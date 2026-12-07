@@ -104,17 +104,17 @@ async function render() {
   const params = new URLSearchParams(location.search);
   window.scrollTo(0, 0);
 
-  if (path === '/register') return showRegister();
+  if (path === '/app/register') return showRegister();
   if (!state.me) return showLogin();
 
   let m;
-  if (path === '/' || path === '/hometown') return showFeed(path === '/' ? 'city' : 'hometown', params);
-  if (path === '/issues') return showIssues(params);
-  if (path === '/new') return showCompose(params);
-  if ((m = /^\/posts\/([0-9a-f-]{36})$/.exec(path))) return showPost(m[1]);
-  if (path === '/me') return showMe();
-  if (path === '/admin' && state.me.role === 'admin') return showAdmin(params);
-  return layout(h('p.empty', 'ページが見つかりません。'), link('/', 'ホームへ'));
+  if (path === '/app' || path === '/app/' || path === '/app/hometown') return showFeed(path === '/app/hometown' ? 'hometown' : 'city', params);
+  if (path === '/app/issues') return showIssues(params);
+  if (path === '/app/new') return showCompose(params);
+  if ((m = /^\/app\/posts\/([0-9a-f-]{36})$/.exec(path))) return showPost(m[1]);
+  if (path === '/app/me') return showMe();
+  if (path === '/app/admin' && state.me.role === 'admin') return showAdmin(params);
+  return layout(h('p.empty', 'ページが見つかりません。'), link('/app', 'ホームへ'));
 }
 
 // ---- 共通の枠 -------------------------------------------------------------------
@@ -127,15 +127,17 @@ function layout(...content) {
   };
   app.replaceChildren(...[
     h('header.top',
-      h('a.brand', { href: '/', 'data-link': true }, 'ふるさとノート'),
-      me && h('a.me', { href: '/me', 'data-link': true }, me.nickname)),
+      h('a.brand', { href: '/app', 'data-link': true }, 'ふるさとノート'),
+      h('span.row',
+        h('a.me', { href: '/' }, '掲示板'),
+        me && h('a.me', { href: '/app/me', 'data-link': true }, me.nickname))),
     me && h('nav.tabs',
-      tab('/', '同じ街'),
-      tab('/hometown', '同郷'),
-      tab('/issues', '困りごと'),
-      me.role === 'admin' && tab('/admin', '通報')),
+      tab('/app', '同じ街'),
+      tab('/app/hometown', '同郷'),
+      tab('/app/issues', '困りごと'),
+      me.role === 'admin' && tab('/app/admin', '通報')),
     h('main', ...content),
-    me && location.pathname !== '/new' && h('a.fab', { href: '/new', 'data-link': true, 'aria-label': '投稿する' }, '＋ 投稿'),
+    me && location.pathname !== '/app/new' && h('a.fab', { href: '/app/new', 'data-link': true, 'aria-label': '投稿する' }, '＋ 投稿'),
   ].filter(Boolean));
 }
 
@@ -202,7 +204,9 @@ function showRegister() {
       });
       await loadMe();
       toast(`ようこそ、${res.nickname}さん`);
-      go('/', true);
+      // ログイン前に見ていた公開ページがあれば、そこへ戻す
+      if (res.next && !res.next.startsWith('/app')) { location.href = res.next; return; }
+      go(res.next || '/app', true);
     }),
   },
   h('label', 'ニックネーム', h('input', { name: 'nickname', maxlength: 20, required: true, autocomplete: 'off' })),
@@ -262,13 +266,13 @@ function postCard(p, { detail = false, onRemoved } = {}) {
     authorLine(p.author, p.created_at),
     h('div.actions',
       reactionButtons(p),
-      !detail && link(`/posts/${p.id}`, p.type === 'issue' ? `回答 ${p.reply_count}` : `返信 ${p.reply_count}`),
+      !detail && link(`/app/posts/${p.id}`, p.type === 'issue' ? `回答 ${p.reply_count}` : `返信 ${p.reply_count}`),
       moreMenu({ kind: 'post', item: p, onRemoved })));
   if (!detail) {
     card.classList.add('clickable');
     card.addEventListener('click', (e) => {
       if (e.target.closest('button, a, details, dialog')) return;
-      go(`/posts/${p.id}`);
+      go(`/app/posts/${p.id}`);
     });
   }
   return card;
@@ -370,7 +374,7 @@ function chips(param, options, current, base) {
 function showFeed(scope, params) {
   const me = state.me;
   const kind = params.get('kind') ?? '';
-  const base = scope === 'city' ? '/' : '/hometown';
+  const base = scope === 'city' ? '/app' : '/app/hometown';
   const title = scope === 'city' ? `${cityName(me.city_code)}に住む人たち` : `${prefName(me.hometown_pref)}出身の人たち`;
   layout(
     h('h1.section', title),
@@ -389,8 +393,8 @@ function showIssues(params) {
   const category = params.get('category') ?? '';
   layout(
     h('h1.section', `${cityName(state.me.city_code)}の困りごと`),
-    chips('status', { '': 'すべて', open: '受付中', solved: '解決' }, status, '/issues'),
-    chips('category', { '': 'カテゴリ全部', ...CATEGORIES }, category, '/issues'),
+    chips('status', { '': 'すべて', open: '受付中', solved: '解決' }, status, '/app/issues'),
+    chips('category', { '': 'カテゴリ全部', ...CATEGORIES }, category, '/app/issues'),
     pagedList((cursor) => {
       const q = new URLSearchParams();
       if (status) q.set('status', status);
@@ -426,7 +430,7 @@ function showCompose(params) {
       if (type === 'deal') body.expires_on = f.expires_on.value;
       const { id } = await api('POST', '/posts', body);
       toast('投稿しました');
-      go(`/posts/${id}`, true);
+      go(`/app/posts/${id}`, true);
     }),
   },
   h('fieldset.segmented', h('legend', '種類'),
@@ -441,7 +445,7 @@ function showCompose(params) {
     h('textarea', { name: 'body', rows: 6, maxlength: 400, required: true })),
   linksLocked && h('p.hint', `外部サイトへのリンクは ${dateJst(me.links_allowed_at)} から貼れます。`),
   h('div.row.end',
-    h('button.secondary', { type: 'button', onclick: () => history.length > 1 ? history.back() : go('/') }, 'やめる'),
+    h('button.secondary', { type: 'button', onclick: () => history.length > 1 ? history.back() : go('/app') }, 'やめる'),
     h('button', { type: 'submit' }, '投稿する')));
 
   const sync = () => {
@@ -465,13 +469,13 @@ async function showPost(id) {
   try {
     data = await api('GET', `/posts/${id}`);
   } catch (e) {
-    layout(h('p.empty', e.message), link('/', 'ホームへ'));
+    layout(h('p.empty', e.message), link('/app', 'ホームへ'));
     return;
   }
   const { post, replies } = data;
   const isIssue = post.type === 'issue';
   const canSolve = isIssue && post.mine;
-  const back = () => go(isIssue ? '/issues' : post.audience === 'city' ? '/' : '/hometown', true);
+  const back = () => go(isIssue ? '/app/issues' : post.audience === 'city' ? '/app' : '/app/hometown', true);
 
   const replyEls = replies.map((r) => h(`article.reply${r.is_solution ? '.solution' : ''}`,
     r.is_solution && h('div.badges', h('span.badge.solved', '解決につながった回答')),
@@ -560,7 +564,7 @@ async function showMe() {
       onclick: guard(async () => {
         await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
         state.me = null;
-        go('/', true);
+        location.href = '/';
       }),
     }, 'ログアウト'),
   );
@@ -573,7 +577,7 @@ async function showAdmin(params) {
   const list = h('div.list', h('p.empty', '読み込み中…'));
   layout(
     h('h1.section', '通報の管理'),
-    chips('status', { open: '未処理', resolved: '対応済み', dismissed: '却下' }, status === 'open' ? 'open' : status, '/admin'),
+    chips('status', { open: '未処理', resolved: '対応済み', dismissed: '却下' }, status === 'open' ? 'open' : status, '/app/admin'),
     list,
   );
   const { items } = await api('GET', `/admin/reports?status=${encodeURIComponent(status)}`).catch((e) => {
@@ -591,7 +595,7 @@ async function showAdmin(params) {
 
   list.replaceChildren(...items.map((r) => {
     const t = r.target;
-    const targetLabel = { post: '投稿', reply: '返信', user: 'ユーザー' }[t.type];
+    const targetLabel = { post: '投稿', reply: '返信', user: 'ユーザー', board_thread: '掲示板のスレッド', board_reply: '掲示板の返信' }[t.type];
     return h('article.card.report',
       h('div.badges',
         h('span.badge.issue', REPORT_REASONS[r.reason] ?? r.reason),
@@ -603,7 +607,7 @@ async function showAdmin(params) {
       t.user && h('div.meta', h('span', '対象: '), h('span.nick', t.user.nickname)),
       r.note && h('p.note', `通報者のメモ: ${r.note}`),
       h('div.meta', h('span', `通報: ${r.reporter.nickname}`), h('span.time', ago(r.created_at))),
-      t.post_id && !t.removed && h('div.actions', link(`/posts/${t.post_id}`, '投稿を開く')),
+      t.url && !t.removed && h('div.actions', t.url.startsWith('/app') ? link(t.url, '開く') : h('a', { href: t.url, target: '_blank', rel: 'noopener' }, '開く')),
       r.status === 'open' && h('div.actions.wrap',
         t.type !== 'user' && h('button.small', { type: 'button', onclick: act(r, { action: 'resolve', remove_content: true }, '削除') }, '削除'),
         t.user && t.user.status !== 'suspended' && h('button.small.danger', {

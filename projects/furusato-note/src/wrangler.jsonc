@@ -4,12 +4,17 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
 
-  // 画面（public/）は静的ファイルとして配信。/api と /auth だけ Worker が先に受ける
+  // 画面は2種類：
+  //  - 公開ページ（/, /search, /from/*, /to/*, /t/*, sitemap, robots）は Worker が SSR で返す（検索エンジン向け）
+  //  - ログイン後のアプリ（/app/*）は public/ の SPA。ほかの静的ファイルもそのまま配信
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/auth/*"]
+    "run_worker_first": [
+      "/api/*", "/auth/*",
+      "/", "/search", "/from/*", "/to/*", "/t/*", "/sitemap.xml", "/robots.txt"
+    ]
   },
 
   "d1_databases": [
