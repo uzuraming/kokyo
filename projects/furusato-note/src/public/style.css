@@ -203,12 +203,16 @@ details.search-alt summary { cursor: pointer; color: var(--accent); font-size: 1
 .card.detail .md { font-size: 16px; }
 
 /* マークダウン（入力） */
-.md-editor { display: flex; flex-direction: column; gap: 6px; }
-.md-tabs { display: flex; gap: 4px; }
-.md-tab { background: var(--card); color: var(--sub); border-color: var(--line); padding: 4px 12px; font-size: 13px; }
-.md-tab.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
-.md-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
-.md-toolbar button, .md-upload { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 13px; font-weight: 400; cursor: pointer; display: inline-flex; flex-direction: row; align-items: center; position: relative; }
-.md-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.md-upload:focus-within { outline: 2px solid var(--accent); }
-.md-preview { min-height: 120px; background: var(--card); border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; }
+.rte { display: flex; flex-direction: column; gap: 6px; }
+.rte-toolbar { display: flex; flex-wrap: wrap; gap: 4px; position: sticky; top: 46px; z-index: 2; background: var(--bg); padding: 2px 0; }
+.rte-toolbar button, .rte-upload { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; min-width: 36px; font-size: 13px; font-weight: 400; cursor: pointer; display: inline-flex; flex-direction: row; align-items: center; justify-content: center; position: relative; }
+.rte-toolbar button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.rte-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.rte-upload:focus-within { outline: 2px solid var(--accent); }
+.rte-area { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; font-size: 16px; line-height: 1.7; cursor: text; outline: none; overflow-wrap: anywhere; }
+.rte-area:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.rte-area.empty::before { content: attr(data-placeholder); color: var(--sub); pointer-events: none; position: absolute; top: 10px; left: 12px; right: 12px; }
+.rte-area img { cursor: default; }
+.rte-hint { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.rte-count { margin-left: auto; order: 2; font-variant-numeric: tabular-nums; }
+.rte-count.over { color: var(--danger, #b3261e); font-weight: 700; }

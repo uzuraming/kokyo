@@ -3,7 +3,7 @@ import type { AppEnv, User } from '../types';
 import { requireUser } from '../auth';
 import { bad, now, uuid, text, oneOf, hasLink, DAY } from '../lib/util';
 import { originFromSlug, PREF_BY_SLUG, validBoard } from '../lib/geo';
-import { imageIdsIn, renderMarkdown, type ImageInfo } from '../lib/markdown';
+import { imageIdsIn } from '../lib/markdown';
 
 // 公開掲示板の書き込み API（読むのは SSR の公開ページ）。書けるのはログインした人だけ。
 // 管理者は初期データを入れるため、連投・リンクの制限を受けない（画面には「運営」と出る）。
@@ -156,22 +156,4 @@ boardRoutes.post('/board/threads/:id/solve', async (c) => {
   if (!reply) bad('回答が見つかりません', 404);
   await c.env.DB.prepare('UPDATE board_threads SET solved_reply_id = ? WHERE id = ?').bind(String(b.reply_id), thread.id).run();
   return c.json({ ok: true });
-});
-
-// POST /api/board/preview { body, reply? }  投稿前のプレビュー（公開ページと同じ変換）
-boardRoutes.post('/board/preview', async (c) => {
-  const me = requireUser(c);
-  const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
-  const body = typeof b.body === 'string' ? b.body.slice(0, THREAD_BODY_MAX) : '';
-  const reply = b.reply === true;
-  const images = new Map<string, ImageInfo>();
-  const ids = reply ? [] : imageIdsIn(body).slice(0, IMAGES_PER_THREAD);
-  if (ids.length) {
-    // プレビューで出せるのは、自分がアップロードしてまだ使っていない画像
-    const { results } = await c.env.DB.prepare(
-      `SELECT id, width, height FROM board_images WHERE user_id = ? AND thread_id IS NULL AND id IN (${ids.map(() => '?').join(',')})`,
-    ).bind(me.id, ...ids).all<{ id: string; width: number; height: number }>();
-    for (const r of results) images.set(r.id, { width: r.width, height: r.height });
-  }
-  return c.json({ html: renderMarkdown(body, { allowImages: !reply, images }) });
 });

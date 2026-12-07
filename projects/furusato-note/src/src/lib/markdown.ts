@@ -6,6 +6,7 @@
 //   # 見出し（ページの h1 はタイトルなので1段下げて h2〜h6）
 //   段落（改行はそのまま改行）、--- 区切り線、> 引用、- / * / 1. 箇条書き、``` コード ```
 //   **太字**、*斜体*、`コード`、[文字](URL)、URL の自動リンク、![説明](/img/<id>)
+//   \* のようにバックスラッシュをつけた記号はそのままの文字（リッチテキストエディタが書き出すときに使う）
 // 制限：
 //   - リンクは http / https と、このサイト内のパス（/...）だけ。外部リンクには nofollow ugc をつける
 //   - 画像はこのサイトにアップロードしたもの（/img/<id>）だけ。返信では画像を出さない
@@ -24,6 +25,8 @@ const isInternal = (url: string) => /^\/(?!\/)[^\s\\]*$/.test(url);
 
 // ---- インライン ----------------------------------------------------------------
 
+const ESCAPABLE = /\\([\\`*_{}[\]()#+\-.!>|~])/;
+
 // 先に出てきたものから順に解釈する
 const INLINE_RE = new RegExp([
   /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/.source,               // 1,2: `code`
@@ -32,6 +35,7 @@ const INLINE_RE = new RegExp([
   /\*\*(?=\S)([\s\S]*?\S)\*\*/.source,                         // 7:   **strong**
   /\*(?=[^\s*])([\s\S]*?[^\s*])\*/.source,                     // 8:   *em*
   /(https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&*+,;=%()]+)/.source, // 9:   bare URL（URL に使える ASCII だけ。日本語が続いても区切れる）
+  ESCAPABLE.source,                                            // 10:  \* などの記号そのもの
 ].join('|'), 'g');
 
 function linkHtml(href: string, inner: string) {
@@ -64,6 +68,8 @@ function inline(src: string, opts: Opts, inLink = false): string {
       const url = m[9].replace(/[.,!?;:)\]、。]+$/, '');
       const rest = m[9].slice(url.length);
       out += (inLink ? escapeHtml(url) : linkHtml(url, escapeHtml(url))) + escapeHtml(rest);
+    } else if (m[10] !== undefined) {
+      out += escapeHtml(m[10]);
     }
   }
   return out + escapeHtml(src.slice(last));
@@ -159,6 +165,7 @@ export function markdownToPlain(src: string): string {
     .replace(/\*\*(\S[\s\S]*?)\*\*/g, '$1')
     .replace(/\*(\S[\s\S]*?)\*/g, '$1')
     .replace(/`+([^`]+)`+/g, '$1')
+    .replace(new RegExp(ESCAPABLE.source, 'g'), '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }

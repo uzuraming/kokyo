@@ -193,31 +193,42 @@ export function excerpt(body: string, n: number) {
   return plain.length > n ? `${plain.slice(0, n)}…` : plain;
 }
 
-/** マークダウンの入力欄（書く / プレビュー、簡単なツールバー、画像の追加）。動きは public/board.js */
-export function MdEditor(props: { name: string; rows: number; max: number; images: boolean; label: string; placeholder?: string }) {
+/**
+ * リッチテキストエディタ（見たままに書ける入力欄）。動きは public/board.js。
+ * 書いた内容は送るときにマークダウンへ書き出してテキストエリアに入れる。表示はサーバーがマークダウンから作るので、
+ * エディタに何が貼られても、公開ページに出るのは決めた書式だけ。
+ * JavaScript が動かない環境ではテキストエリア（マークダウン）がそのまま使える。
+ */
+export function RichEditor(props: { name: string; rows: number; max: number; images: boolean; label: string; placeholder?: string }) {
+  const btn = (cmd: string, title: string, label: Child) => (
+    <button type="button" data-cmd={cmd} title={title} aria-label={title} aria-pressed="false">{label}</button>
+  );
   return (
-    <div class="md-editor" data-editor data-reply={props.images ? undefined : '1'}>
-      <div class="md-tabs">
-        <button type="button" class="md-tab active" data-tab="write" aria-pressed="true">書く</button>
-        <button type="button" class="md-tab" data-tab="preview" aria-pressed="false">プレビュー</button>
-      </div>
-      <div class="md-toolbar">
-        <button type="button" data-md="heading" title="見出し">見出し</button>
-        <button type="button" data-md="bold" title="太字"><b>B</b></button>
-        <button type="button" data-md="list" title="箇条書き">・リスト</button>
-        <button type="button" data-md="link" title="リンク">リンク</button>
+    <div class="rte" data-editor data-max={props.max} data-images={props.images ? '1' : undefined}>
+      <div class="rte-toolbar" role="toolbar" aria-label={`${props.label}の書式`} hidden>
+        {btn('h2', '見出し', '見出し')}
+        {btn('h3', '小見出し', '小見出し')}
+        {btn('bold', '太字', <b>B</b>)}
+        {btn('italic', '斜体', <i>I</i>)}
+        {btn('ul', '箇条書き', '・')}
+        {btn('ol', '番号つき', '1.')}
+        {btn('quote', '引用', '“ ”')}
+        {btn('link', 'リンク', 'リンク')}
         {props.images && (
-          <label class="md-upload" title="画像（図・イラスト）を追加">
-            画像を追加<input type="file" accept="image/*" multiple data-upload />
+          <label class="rte-upload" title="画像（図・イラスト）を追加">
+            画像<input type="file" accept="image/*" multiple data-upload />
           </label>
         )}
       </div>
+      <div class="rte-area md" contenteditable role="textbox" aria-multiline="true" aria-label={props.label}
+        data-placeholder={props.placeholder ?? ''} style={`min-height:${props.rows * 1.7}em`} hidden></div>
       <textarea name={props.name} rows={props.rows} maxlength={props.max} required aria-label={props.label}
         placeholder={props.placeholder}></textarea>
-      <div class="md md-preview" hidden></div>
-      <p class="hint">
-        マークダウンが使えます（# 見出し、**太字**、- 箇条書き、[文字](URL)）。
-        {props.images && '画像は JPEG・PNG・WebP などを選ぶと、縮小して位置情報を消してから載せます。'}
+      <p class="hint rte-hint">
+        <span class="rte-count" hidden></span>
+        {props.images
+          ? '画像は「画像」ボタンのほか、貼り付けやドラッグでも追加できます。縮小して位置情報を消してから載せます。'
+          : ''}
       </p>
     </div>
   );

@@ -933,16 +933,6 @@ def _(ctx, text, inc):
     assert (text in html) == (inc == "含まれる"), f"「{text}」が{inc}はず: {html}"
 
 
-@when(rf'{q("name")} が {q("src")} をプレビューする')
-def _(ctx, name, src):
-    ctx.res = expect_ok(user(ctx, name).request("POST", "/api/board/preview", {"body": src.replace("\\n", "\n")}))
-
-
-@then(rf'プレビューに {q("text")} が含まれる')
-def _(ctx, text):
-    assert text in ctx.res.data["html"], ctx.res.data["html"]
-
-
 @then(rf'ページの共有画像は 画像 {q("label")} である')
 def _(ctx, label):
     m = re.search(r'<meta property="og:image" content="([^"]*)"', ctx.res.raw)

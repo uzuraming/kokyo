@@ -9,7 +9,7 @@ import {
   type BoardCount,
 } from './data';
 import {
-  Author, Breadcrumb, Layout, Markdown, MdEditor, SITE_NAME, SearchForm, ThreadCard, breadcrumbLd, excerpt, isoDate, type PageMeta,
+  Author, Breadcrumb, Layout, Markdown, RichEditor, SITE_NAME, SearchForm, ThreadCard, breadcrumbLd, excerpt, isoDate, type PageMeta,
 } from './layout';
 import { imageIdsIn, markdownToPlain, renderMarkdown } from '../lib/markdown';
 import { JapanMap } from './map';
@@ -227,7 +227,7 @@ function NewThreadBox({ c, o, to, path }: { c: Context<AppEnv>; o: Origin; to: P
           <label><input type="radio" name="kind" value="talk" /><span>話題・情報</span></label>
         </fieldset>
         <label>タイトル<input name="title" maxlength={60} required placeholder="例: 冬タイヤはいつ替えればいい？" /></label>
-        <MdEditor name="body" rows={10} max={10000} images label="本文" />
+        <RichEditor name="body" rows={10} max={10000} images label="本文" />
         <div class="row end"><button type="submit">投稿する</button></div>
       </form>
     </details>
@@ -333,7 +333,7 @@ pageRoutes.get('/t/:id', async (c) => {
       {me
         ? (
           <form class="stack reply-form" data-form="reply" data-thread={t.id}>
-            <MdEditor name="body" rows={4} max={2000} images={false} label="返信"
+            <RichEditor name="body" rows={4} max={2000} images={false} label="返信"
               placeholder={isQuestion ? '知っていることを教えてください（誰でも読めます）' : '返信する（誰でも読めます）'} />
             <div class="row end"><button type="submit">{isQuestion ? '回答する' : '返信する'}</button></div>
           </form>
