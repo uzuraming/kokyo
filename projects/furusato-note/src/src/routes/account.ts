@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
+import { deleteCookie } from 'hono/cookie';
 import type { AppEnv } from '../types';
-import { requireUser } from '../auth';
-import { bad, now, match, CITY_RE, CITY_CHANGE_INTERVAL } from '../lib/util';
+import { requireUser, SESSION_COOKIE } from '../auth';
+import { bad, now, match, CITY_RE, CITY_CHANGE_INTERVAL, WITHDRAWN_NICKNAME } from '../lib/util';
 
 export const accountRoutes = new Hono<AppEnv>();
 
@@ -32,4 +33,38 @@ accountRoutes.get('/blocks', async (c) => {
       WHERE b.user_id = ? ORDER BY b.created_at DESC LIMIT 500`,
   ).bind(me.id).all<{ id: string; nickname: string; created_at: number }>();
   return c.json({ items: results });
+});
+
+// ---- 退会 -------------------------------------------------------------------
+// 書いたもの（タイムラインの投稿・返信、掲示板のスレッド・返信）はすべて非公開にし、反応・ブロックを消す。
+// ログイン手段とセッションを消すので、同じ Google アカウントでログインすると新しい人として登録しなおす。
+// users の行は通報の記録などから参照されるので残し、ニックネームは「退会したユーザー」に置きかえる。
+// 画像はスレッドが消えたものとして、毎日の掃除で R2 から消える。
+accountRoutes.delete('/me', async (c) => {
+  const me = requireUser(c);
+  const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  if (b.confirm !== true) bad('退会の確認ができませんでした');
+  const t = now();
+  const db = c.env.DB;
+  await db.batch([
+    // 自分の回答が「解決」に選ばれていたら取り消す
+    db.prepare('UPDATE posts SET solved_reply_id = NULL WHERE solved_reply_id IN (SELECT id FROM replies WHERE user_id = ?)').bind(me.id),
+    db.prepare('UPDATE board_threads SET solved_reply_id = NULL WHERE solved_reply_id IN (SELECT id FROM board_replies WHERE user_id = ?)').bind(me.id),
+    db.prepare('UPDATE replies SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL').bind(t, me.id),
+    db.prepare('UPDATE board_replies SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL').bind(t, me.id),
+    db.prepare('UPDATE posts SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL').bind(t, me.id),
+    db.prepare('UPDATE board_threads SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL').bind(t, me.id),
+    // 返信していた投稿・スレッドの返信数を数えなおす
+    db.prepare(`UPDATE posts SET reply_count = (SELECT COUNT(*) FROM replies r WHERE r.post_id = posts.id AND r.deleted_at IS NULL)
+                 WHERE id IN (SELECT post_id FROM replies WHERE user_id = ?)`).bind(me.id),
+    db.prepare(`UPDATE board_threads SET reply_count = (SELECT COUNT(*) FROM board_replies r WHERE r.thread_id = board_threads.id AND r.deleted_at IS NULL)
+                 WHERE id IN (SELECT thread_id FROM board_replies WHERE user_id = ?)`).bind(me.id),
+    db.prepare('DELETE FROM reactions WHERE user_id = ?').bind(me.id),
+    db.prepare('DELETE FROM blocks WHERE user_id = ? OR blocked_user_id = ?').bind(me.id, me.id),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(me.id),
+    db.prepare('DELETE FROM auth_identities WHERE user_id = ?').bind(me.id),
+    db.prepare('UPDATE users SET nickname = ?, deleted_at = ? WHERE id = ?').bind(WITHDRAWN_NICKNAME, t, me.id),
+  ]);
+  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  return c.json({ ok: true });
 });

@@ -2,11 +2,11 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, User } from './types';
 import {
-  bad, now, DAY, uuid, randomToken, sha256hex,
+  bad, now, DAY, uuid, randomToken, sha256hex, TERMS_VERSION,
   text, match, oneOf, PREF_RE, CITY_RE, KINDS,
 } from './lib/util';
 
-const SESSION_COOKIE = 'sid';
+export const SESSION_COOKIE = 'sid';
 const SIGNUP_COOKIE = 'signup';
 const STATE_COOKIE = 'oauth_state';
 const NEXT_COOKIE = 'next';
@@ -31,7 +31,7 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
     const user = await c.env.DB.prepare(
       `SELECT u.id, u.nickname, u.hometown_pref, u.city_code, u.kind, u.role, u.status, u.created_at, u.city_changed_at
          FROM sessions s JOIN users u ON u.id = s.user_id
-        WHERE s.id = ? AND s.expires_at > ? AND u.status = 'active'`,
+        WHERE s.id = ? AND s.expires_at > ? AND u.status = 'active' AND u.deleted_at IS NULL`,
     ).bind(await sha256hex(token), now()).first<User>();
     c.set('user', user ?? null);
   }
@@ -180,15 +180,16 @@ export async function register(c: Context<AppEnv>) {
   const city = match(body.city_code, CITY_RE, '今住んでいる場所');
   const kind = oneOf(body.kind, KINDS, '区分');
   if (body.is_adult !== true) bad('18歳以上の方のみ登録できます');
+  if (body.agree_terms !== true) bad('利用規約とプライバシーポリシーへの同意が必要です');
 
   const id = uuid();
   const ts = now();
   try {
     await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO users (id, nickname, hometown_pref, city_code, kind, is_adult, created_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?)`,
-      ).bind(id, nickname, hometown, city, kind, ts),
+        `INSERT INTO users (id, nickname, hometown_pref, city_code, kind, is_adult, created_at, terms_agreed_at, terms_version)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      ).bind(id, nickname, hometown, city, kind, ts, ts, TERMS_VERSION),
       c.env.DB.prepare(
         'INSERT INTO auth_identities (provider, provider_sub, user_id, created_at) VALUES (?, ?, ?, ?)',
       ).bind(t.provider, t.provider_sub, id, ts),

@@ -232,3 +232,11 @@ details.search-alt summary { cursor: pointer; color: var(--accent); font-size: 1
 .md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }
 .md th { background: #F8F1E8; font-weight: 700; text-align: left; }
 .md th, .md td { min-width: 3em; vertical-align: top; }
+
+/* 規約・ポリシー・問い合わせ */
+.legal h1 { font-size: 22px; line-height: 1.4; margin: 4px 0 12px; }
+.legal h2 { font-size: 16px; margin: 1.4em 0 .4em; }
+.legal ul { padding-left: 1.3em; }
+.legal li { margin: .2em 0; }
+.legal .error { color: var(--danger); font-weight: 700; }
+p.links { text-align: center; font-size: 13px; color: var(--sub); }

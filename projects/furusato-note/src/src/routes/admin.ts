@@ -172,3 +172,31 @@ adminRoutes.post('/admin/users/:id/reinstate', async (c) => {
   if (!res.meta.changes) bad('利用停止中のユーザーが見つかりません', 404);
   return c.json({ ok: true });
 });
+
+// ---- 削除依頼・問い合わせ --------------------------------------------------------
+// 送ってもらう窓口は公開ページ /contact。返事はメール（送り主が書いた場合）で運営から送る
+
+adminRoutes.get('/admin/inquiries', async (c) => {
+  requireAdmin(c);
+  const status = oneOf(c.req.query('status') ?? 'open', ['open', 'done'] as const, '状態');
+  const { results } = await c.env.DB.prepare(
+    `SELECT q.id, q.kind, q.target_url, q.email, q.body, q.status, q.created_at, q.handled_at,
+            u.nickname AS sender_nickname, h.nickname AS handled_by_nickname
+       FROM inquiries q
+       LEFT JOIN users u ON u.id = q.user_id
+       LEFT JOIN users h ON h.id = q.handled_by
+      WHERE q.status = ?
+      ORDER BY q.created_at ${status === 'open' ? 'ASC' : 'DESC'} LIMIT 100`,
+  ).bind(status).all();
+  return c.json({ items: results });
+});
+
+adminRoutes.post('/admin/inquiries/:id', async (c) => {
+  const me = requireAdmin(c);
+  const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  const status = oneOf(b.status, ['open', 'done'] as const, '状態');
+  const res = await c.env.DB.prepare('UPDATE inquiries SET status = ?, handled_by = ?, handled_at = ? WHERE id = ?')
+    .bind(status, status === 'done' ? me.id : null, status === 'done' ? now() : null, c.req.param('id')).run();
+  if (!res.meta.changes) bad('問い合わせが見つかりません', 404);
+  return c.json({ ok: true });
+});

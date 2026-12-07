@@ -25,7 +25,7 @@ SRC = os.path.normpath(os.path.join(HERE, "..", "..", "src"))
 
 # 中身を消すテーブル（d1_migrations は残す）。子テーブルから順に
 TABLES = [
-    "board_replies", "board_images", "board_threads",
+    "inquiries", "board_replies", "board_images", "board_threads",
     "reactions", "replies", "post_images", "reports", "blocks", "posts",
     "sessions", "signup_tickets", "auth_identities", "ad_stats_daily", "ads", "users",
 ]

@@ -43,6 +43,9 @@ npm run deploy
 
 公開したら Google Search Console にサイトを登録し、`<APP_ORIGIN>/sitemap.xml` を送信する。
 
+公開の前に `src/pages/legal.tsx` の `OPERATOR`（運営者名・制定日・管轄裁判所）と、プライバシーポリシーの保存期間を埋め、
+利用規約・プライバシーポリシーの文面（案）について法務の確認を受ける。文面を改めたら `src/lib/util.ts` の `TERMS_VERSION` を上げる。
+
 ### 初期データ（運営の投稿）を入れる
 
 1. 本番で Google ログインし、プロフィールを登録する
@@ -87,10 +90,13 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 | GET | /api/blocks | ブロック中のユーザー一覧 |
 | POST | /api/blocks | ブロック `{user_id}` |
 | DELETE | /api/blocks/:userId | ブロック解除 |
+| DELETE | /api/me | 退会 `{confirm: true}`。書いたものはすべて非公開、ログイン手段とセッションを消す |
 | PUT | /api/me/city | 引っ越し（住んでいる市の変更）`{city_code}`。30日に1回まで |
 | GET | /api/admin/reports?status=open\|resolved\|dismissed | 通報一覧（管理者のみ。それ以外には 404） |
 | POST | /api/admin/reports/:id | 通報の処理 `{action: resolve\|dismiss, remove_content?, suspend_user?}`。同じ対象への未処理の通報はまとめて処理 |
 | POST | /api/admin/users/:id/reinstate | 利用停止の解除（管理者のみ） |
+| GET | /api/admin/inquiries?status=open\|done | 削除依頼・問い合わせの一覧（管理者のみ） |
+| POST | /api/admin/inquiries/:id | 対応済みにする / 戻す `{status: done\|open}`（管理者のみ） |
 
 ## 公開ページ（SSR・検索エンジン向け）
 
@@ -105,6 +111,8 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 | /to/:県 | 住んでいる都道府県のハブ（日本地図で出身地を選ぶ） | 掲示板が1つ以上 |
 | /from/:地域 または /from/:県 | 出身地のハブ（日本地図で住んでいるところを選ぶ） | 掲示板が1つ以上 |
 | /t/:id | 質問・話題（質問は QAPage、話題は DiscussionForumPosting の構造化データ） | 常に |
+| /terms, /privacy | 利用規約・プライバシーポリシー（文面は案。運営者情報は【要確認】） | 常に |
+| /contact | 削除依頼・お問い合わせ（JS なしで送れるフォーム、ログイン不要、1時間5回まで） | 載せない |
 | /sitemap.xml, /robots.txt | 上の「載せる」ページだけを列挙 / `/app` `/api` `/auth` `/search` を除外 | — |
 
 - 地方区分は8区分（北海道・東北・関東・中部・近畿・中国・四国・九州沖縄）。北海道は地域＝県なので `/from/hokkaido` は県として扱う
@@ -157,6 +165,9 @@ JavaScript なしでも検索エンジンでもたどれる。投稿が多い県
 | /app/register | プロフィール登録 |
 | /app/admin | 通報の管理（管理者のみ。掲示板の通報も含む） |
 
+登録には利用規約とプライバシーポリシーへの同意が必要（同意した日時と版を `users` に残す）。
+管理者は `/app/admin` で通報と、削除依頼・問い合わせを扱う。
+
 ログインは `/auth/google?next=<戻り先>` で、登録が済むと戻り先（自分のサイト内のパスだけ）に戻る。
 
 ## 決めてあるルール
@@ -172,6 +183,11 @@ JavaScript なしでも検索エンジンでもたどれる。投稿が多い県
 - 引っ越し（住んでいる市の変更）は30日に1回まで。過去の投稿は投稿したときの街に残る
 - 通報の処理は同じ対象への未処理の通報をまとめて同じ結果にする。管理者自身・他の管理者は利用停止にできない
 - 公開掲示板は誰でも読めるが、書きこめるのはログインした人だけ。出身地・住んでいる県が違う人でも書ける
+- 退会すると、書いたもの（タイムラインの投稿・返信、掲示板のスレッド・返信）をすべて非公開にし、反応・ブロック・ログイン手段・セッションを消す。
+  ニックネームは「退会したユーザー」に置きかえる。同じ Google アカウントで来ると新しく登録しなおす
+- 管理者は、削除依頼への対応のため、公開ページから誰のスレッド・返信でも削除できる
+- ページにはセキュリティ用のヘッダー（CSP・nosniff・埋めこみ禁止など）をつける。Worker が返すものは `src/index.ts`、静的ファイルは `public/_headers`。
+  外部のスクリプト・画像・フォーム送信先は許していないので、広告やアクセス解析を入れるときは CSP を両方とも直す
 - スレッドはタイムラインの投稿と合わせて1時間に10件まで、掲示板の返信は1時間に30件まで。管理者は制限なし（「運営」と表示）
 - 掲示板の本文は10000字（書き出したマークダウンの字数）、返信は2000字、タイトルは60字まで
 - 画像は JPEG・PNG・WebP の静止画、1枚5MB・長辺8000pxまで、1つのスレッドに10枚まで、アップロードは1時間に30枚まで（管理者は制限なし）
@@ -187,12 +203,12 @@ src/routes/account.ts    引っ越し、ブロック一覧
 src/routes/admin.ts      通報の管理（管理者のみ）
 src/routes/board.ts      公開掲示板の書きこみ API
 src/routes/images.ts     画像のアップロード・配信・掃除（R2）
-src/pages/               公開ページの SSR（routes.tsx / layout.tsx / map.tsx / data.ts）
+src/pages/               公開ページの SSR（routes.tsx / layout.tsx / map.tsx / data.ts / legal.tsx＝規約・ポリシー・問い合わせ）
 src/lib/markdown.ts      マークダウン → HTML（安全な記法だけ）
 src/lib/image.ts         画像の形式判定とメタデータの除去
 src/lib/geo.ts           都道府県・地方区分・URL の slug
 src/lib/util.ts          入力チェックと共通処理
-migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理、0003 公開掲示板、0004 掲示板の画像）
+migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理、0003 公開掲示板、0004 掲示板の画像、0005 規約への同意・退会・問い合わせ）
 public/                  アプリ（index.html / app.js / labels.js）、公開ページ用の board.js、共通の style.css
 ```
 

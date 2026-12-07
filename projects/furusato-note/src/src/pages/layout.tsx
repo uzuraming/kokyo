@@ -71,6 +71,11 @@ export function Layout(props: {
           <nav aria-label="出身地域から探す">
             {REGIONS.map((r) => <a href={`/from/${r.slug}`}>{r.name}出身</a>)}
           </nav>
+          <nav aria-label="このサイトについて">
+            <a href="/terms">利用規約</a>
+            <a href="/privacy">プライバシーポリシー</a>
+            <a href="/contact" rel="nofollow">削除依頼・お問い合わせ</a>
+          </nav>
           <p>{SITE_NAME} — 故郷を離れて暮らす人どうしの掲示板</p>
         </footer>
         <dialog id="report" class="sheet">

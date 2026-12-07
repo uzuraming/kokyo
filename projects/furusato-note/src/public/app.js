@@ -114,6 +114,7 @@ async function render() {
   if ((m = /^\/app\/posts\/([0-9a-f-]{36})$/.exec(path))) return showPost(m[1]);
   if (path === '/app/me') return showMe();
   if (path === '/app/admin' && state.me.role === 'admin') return showAdmin(params);
+  if (path === '/app/admin/inquiries' && state.me.role === 'admin') return showInquiries(params);
   return layout(h('p.empty', 'ページが見つかりません。'), link('/app', 'ホームへ'));
 }
 
@@ -135,7 +136,7 @@ function layout(...content) {
       tab('/app', '同じ街'),
       tab('/app/hometown', '同郷'),
       tab('/app/issues', '困りごと'),
-      me.role === 'admin' && tab('/app/admin', '通報')),
+      me.role === 'admin' && tab('/app/admin', '管理')),
     h('main', ...content),
     me && location.pathname !== '/app/new' && h('a.fab', { href: '/app/new', 'data-link': true, 'aria-label': '投稿する' }, '＋ 投稿'),
   ].filter(Boolean));
@@ -201,6 +202,7 @@ function showRegister() {
         city_code: city.value(),
         kind: f.kind.value,
         is_adult: f.is_adult.checked,
+        agree_terms: f.agree_terms.checked,
       });
       await loadMe();
       toast(`ようこそ、${res.nickname}さん`);
@@ -219,6 +221,8 @@ function showRegister() {
     h('label.inline', h('input', { type: 'radio', name: 'kind', value: 'migrant', required: true }), '移住組（働いている・暮らしている）'),
     h('label.inline', h('input', { type: 'radio', name: 'kind', value: 'student' }), '学生')),
   h('label.inline', h('input', { type: 'checkbox', name: 'is_adult', required: true }), '18歳以上です'),
+  h('label.inline', h('input', { type: 'checkbox', name: 'agree_terms', required: true }),
+    h('span', h('a', { href: '/terms', target: '_blank' }, '利用規約'), 'と', h('a', { href: '/privacy', target: '_blank' }, 'プライバシーポリシー'), 'に同意します')),
   h('p.hint', '生年月日は保存しません。外部サイトへのリンクは登録から7日後に貼れるようになります。'),
   h('button', { type: 'submit' }, '登録してはじめる'));
 
@@ -567,6 +571,19 @@ async function showMe() {
         location.href = '/';
       }),
     }, 'ログアウト'),
+    h('h2.section', '退会する'),
+    h('p.hint', '退会すると、これまでに書いた投稿・返信・掲示板の書きこみはすべて非公開になり、元に戻せません。同じ Google アカウントでログインすると、新しく登録しなおすことになります。'),
+    h('button.danger.wide', {
+      type: 'button',
+      onclick: guard(async () => {
+        if (!confirm('退会しますか？\n書いたものはすべて非公開になり、元に戻せません。')) return;
+        if (!confirm(`${me.nickname}さんのアカウントを削除します。本当によろしいですか？`)) return;
+        await api('DELETE', '/me', { confirm: true });
+        state.me = null;
+        location.href = '/';
+      }),
+    }, '退会する'),
+    h('p.links', h('a', { href: '/terms' }, '利用規約'), ' ・ ', h('a', { href: '/privacy' }, 'プライバシーポリシー'), ' ・ ', h('a', { href: '/contact' }, 'お問い合わせ')),
   );
 }
 
@@ -576,6 +593,7 @@ async function showAdmin(params) {
   const status = params.get('status') ?? 'open';
   const list = h('div.list', h('p.empty', '読み込み中…'));
   layout(
+    adminNav(),
     h('h1.section', '通報の管理'),
     chips('status', { open: '未処理', resolved: '対応済み', dismissed: '却下' }, status === 'open' ? 'open' : status, '/app/admin'),
     list,
@@ -626,6 +644,49 @@ async function showAdmin(params) {
           }),
         }, '利用停止を解除')));
   }));
+}
+
+function adminNav() {
+  const here = location.pathname;
+  return h('nav.chips', { 'aria-label': '管理' },
+    h('a.chip', { href: '/app/admin', 'data-link': true, class: here === '/app/admin' ? 'chip active' : 'chip' }, '通報'),
+    h('a.chip', { href: '/app/admin/inquiries', 'data-link': true, class: here === '/app/admin/inquiries' ? 'chip active' : 'chip' }, '削除依頼・問い合わせ'));
+}
+
+const INQUIRY_KINDS = { removal: '削除依頼', rights: '権利の侵害', other: 'そのほか' };
+
+async function showInquiries(params) {
+  const status = params.get('status') === 'done' ? 'done' : 'open';
+  const list = h('div.list', h('p.empty', '読み込み中…'));
+  layout(
+    adminNav(),
+    h('h1.section', '削除依頼・問い合わせ'),
+    chips('status', { open: '未対応', done: '対応済み' }, status, '/app/admin/inquiries'),
+    h('p.hint', '返事は、書かれているメールアドレスへ運営のアドレスから送ってください。掲示板の書きこみは、対象のページを開くと管理者用の「削除する（管理者）」ボタンから削除できます。'),
+    list,
+  );
+  const { items } = await api('GET', `/admin/inquiries?status=${status}`).catch((e) => {
+    toast(e.message, 'error');
+    return { items: [] };
+  });
+  if (!items.length) { list.replaceChildren(h('p.empty', status === 'open' ? '未対応の問い合わせはありません。' : 'まだありません。')); return; }
+  list.replaceChildren(...items.map((q) => h('article.card.report',
+    h('div.badges', h('span.badge.issue', INQUIRY_KINDS[q.kind] ?? q.kind), q.sender_nickname && h('span.badge.cat', `会員: ${q.sender_nickname}`)),
+    q.target_url && h('p', '対象: ', /^\/(?!\/)/.test(q.target_url)
+      ? h('a', { href: q.target_url, target: '_blank', rel: 'noopener' }, q.target_url)
+      : h('span', q.target_url)),
+    h('p.body', q.body),
+    h('div.meta', h('span', q.email ? `返信先: ${q.email}` : '返信先なし'), h('span.time', ago(q.created_at))),
+    q.status === 'done' && h('div.meta', h('span', `対応: ${q.handled_by_nickname ?? ''}`), h('span.time', q.handled_at ? ago(q.handled_at) : '')),
+    h('div.actions', h('button.small', {
+      type: 'button',
+      class: q.status === 'open' ? 'small' : 'secondary small',
+      onclick: guard(async () => {
+        await api('POST', `/admin/inquiries/${q.id}`, { status: q.status === 'open' ? 'done' : 'open' });
+        toast(q.status === 'open' ? '対応済みにしました' : '未対応に戻しました');
+        render();
+      }),
+    }, q.status === 'open' ? '対応済みにする' : '未対応に戻す')))));
 }
 
 // ---- 起動 ------------------------------------------------------------------------

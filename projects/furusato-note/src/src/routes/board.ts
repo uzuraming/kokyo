@@ -87,11 +87,12 @@ boardRoutes.post('/board/threads', async (c) => {
   return c.json({ id, url: `/t/${id}` }, 201);
 });
 
+// 自分のスレッドを削除。管理者は削除依頼への対応のため、誰のものでも削除できる
 boardRoutes.delete('/board/threads/:id', async (c) => {
   const me = requireUser(c);
   const res = await c.env.DB.prepare(
-    'UPDATE board_threads SET deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL',
-  ).bind(now(), c.req.param('id'), me.id).run();
+    'UPDATE board_threads SET deleted_at = ? WHERE id = ? AND (user_id = ? OR ?) AND deleted_at IS NULL',
+  ).bind(now(), c.req.param('id'), me.id, isAdmin(me) ? 1 : 0).run();
   if (!res.meta.changes) bad('スレッドが見つかりません', 404);
   return c.json({ ok: true });
 });
@@ -124,8 +125,8 @@ boardRoutes.post('/board/threads/:id/replies', async (c) => {
 boardRoutes.delete('/board/replies/:id', async (c) => {
   const me = requireUser(c);
   const r = await c.env.DB.prepare(
-    'SELECT thread_id FROM board_replies WHERE id = ? AND user_id = ? AND deleted_at IS NULL',
-  ).bind(c.req.param('id'), me.id).first<{ thread_id: string }>();
+    'SELECT thread_id FROM board_replies WHERE id = ? AND (user_id = ? OR ?) AND deleted_at IS NULL',
+  ).bind(c.req.param('id'), me.id, isAdmin(me) ? 1 : 0).first<{ thread_id: string }>();
   if (!r) bad('返信が見つかりません', 404);
   await c.env.DB.batch(removeBoardReply(c.env.DB, c.req.param('id'), r.thread_id));
   return c.json({ ok: true });

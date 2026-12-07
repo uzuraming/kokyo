@@ -18,7 +18,7 @@ import { JapanMap } from './map';
 
 export const pageRoutes = new Hono<AppEnv>();
 
-async function render(c: Context<AppEnv>, meta: PageMeta, body: Child, status: 200 | 404 = 200) {
+export async function render(c: Context<AppEnv>, meta: PageMeta, body: Child, status: 200 | 400 | 403 | 404 | 429 = 200) {
   const me = c.get('user');
   const html = await (
     <Layout meta={meta} origin={c.env.APP_ORIGIN} me={me} devLogin={c.env.DEV_LOGIN === '1'}>{body}</Layout>
@@ -302,8 +302,8 @@ pageRoutes.get('/t/:id', async (c) => {
         <Author a={t.author} t={t.created_at} />
         {me && (
           <div class="actions">
-            {mine
-              ? <button class="secondary small" type="button" data-action="delete-thread" data-id={t.id} data-back={board}>削除する</button>
+            {mine || me.role === 'admin'
+              ? <button class="secondary small" type="button" data-action="delete-thread" data-id={t.id} data-back={board}>{mine ? '削除する' : '削除する（管理者）'}</button>
               : <button class="secondary small" type="button" data-action="report" data-type="board_thread" data-id={t.id}>通報する</button>}
           </div>
         )}
@@ -322,8 +322,8 @@ pageRoutes.get('/t/:id', async (c) => {
                   {r.is_solution ? '解決を取り消す' : 'これで解決した'}
                 </button>
               )}
-              {me.id === r.author.id
-                ? <button class="secondary small" type="button" data-action="delete-reply" data-id={r.id}>削除する</button>
+              {me.id === r.author.id || me.role === 'admin'
+                ? <button class="secondary small" type="button" data-action="delete-reply" data-id={r.id}>{me.id === r.author.id ? '削除する' : '削除する（管理者）'}</button>
                 : <button class="secondary small" type="button" data-action="report" data-type="board_reply" data-id={r.id}>通報する</button>}
             </div>
           )}
@@ -345,6 +345,7 @@ pageRoutes.get('/t/:id', async (c) => {
           </div>
         )}
       <p><a href={board}>← {originLabel(t.origin)}で{t.residence.name}に住む人の掲示板へ</a></p>
+      <p class="hint">自分の個人情報が書かれているなど、このページの削除を求めるときは<a href={`/contact?kind=removal&url=${encodeURIComponent(`/t/${t.id}`)}`} rel="nofollow">削除依頼</a>からご連絡ください。</p>
     </>
   ));
 });

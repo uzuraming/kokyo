@@ -18,6 +18,9 @@ export async function sha256hex(text: string): Promise<string> {
 
 /** 引っ越し（居住地変更）できる間隔 */
 export const CITY_CHANGE_INTERVAL = 30 * DAY;
+/** 利用規約・プライバシーポリシーの版。文面を改めたら上げる（同意した版を users.terms_version に残す） */
+export const TERMS_VERSION = 'draft-1';
+export const WITHDRAWN_NICKNAME = '退会したユーザー';
 
 export function bad(message: string, status: 400 | 401 | 403 | 404 | 409 | 429 = 400): never {
   throw new HTTPException(status, { message });

@@ -88,10 +88,13 @@ class Client:
         self.no_redirect = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar), _NoRedirect)
         self.id = None
 
-    def request(self, method, path, body=None, origin=None, follow=True, raw=None, content_type=None):
+    def request(self, method, path, body=None, origin=None, follow=True, raw=None, content_type=None, form=None):
         headers = {}
         data = None
-        if raw is not None:
+        if form is not None:
+            data = urllib.parse.urlencode(form).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        elif raw is not None:
             data = raw
             headers["Content-Type"] = content_type
         elif body is not None:
@@ -156,12 +159,12 @@ def today_jst(offset_days=0):
     return (t + datetime.timedelta(days=offset_days)).strftime("%Y-%m-%d")
 
 
-def register(ctx, name, city_code, pref_code, kind, is_adult=True, next_path=None):
+def register(ctx, name, city_code, pref_code, kind, is_adult=True, next_path=None, agree_terms=True):
     c = Client(srv(ctx))
     c.dev_login(name, next_path)
     res = c.request("POST", "/api/register", {
         "nickname": name, "hometown_pref": pref_code, "city_code": city_code,
-        "kind": kind, "is_adult": is_adult,
+        "kind": kind, "is_adult": is_adult, "agree_terms": agree_terms,
     })
     if res.status == 201:
         c.id = res.data["id"]
@@ -982,3 +985,105 @@ def _(ctx, title, n):
 def _(ctx, text, cls):
     html = article_html(ctx)
     assert f'<span class="{cls}">{text}</span>' in html, html
+
+
+
+# ---- 規約・退会・削除依頼・セキュリティ用のヘッダー ------------------------------------------
+
+@when(rf'{q("name")} が 規約に同意せずに {q("city")} に住む {q("pref")} 出身の移住組として登録しようとする')
+def _(ctx, name, city, pref):
+    register(ctx, name, CITIES[city], PREFS[pref], "migrant", agree_terms=False)
+
+
+@then(rf'{q("name")} が同意した規約の版が記録されている')
+def _(ctx, name):
+    row = db_exec(ctx, "SELECT terms_agreed_at, terms_version FROM users WHERE id = ?", user(ctx, name).id)[0]
+    assert row[0] and row[1], row
+
+
+@when(rf'{q("name")} が退会する')
+def _(ctx, name):
+    ctx.withdrawn = getattr(ctx, "withdrawn", {})
+    c = user(ctx, name)
+    ctx.res = expect_ok(c.request("DELETE", "/api/me", {"confirm": True}))
+    ctx.withdrawn[name] = c
+
+
+@then(rf'{q("name")} はログインしていない状態になる')
+def _(ctx, name):
+    me = ctx.withdrawn[name].get("/api/me")
+    assert me.data["user"] is None, me
+
+
+@then(rf'{q("name")} が同じ Google アカウントでログインすると、新しく登録する画面になる')
+def _(ctx, name):
+    c = Client(srv(ctx))
+    res = c.request("GET", f"/auth/dev-login?as={urllib.parse.quote(name)}", follow=False)
+    assert res.status == 302 and res.headers["Location"].endswith("/app/register"), res
+
+
+@then(rf'スレッド {q("title")} の返信は (?P<n>\d+) 件になっている')
+def _(ctx, title, n):
+    row = db_exec(ctx, "SELECT reply_count, solved_reply_id FROM board_threads WHERE id = ?", thread_id(ctx, title))[0]
+    assert row[0] == int(n), row
+
+
+@then(rf'スレッド {q("title")} は解決していない状態に戻っている')
+def _(ctx, title):
+    row = db_exec(ctx, "SELECT solved_reply_id FROM board_threads WHERE id = ?", thread_id(ctx, title))[0]
+    assert row[0] is None, row
+
+
+@when(rf'(?:ログインしていない人が|(?P<name>"[^"]*") が) 削除依頼のページから {q("url")} について {q("body")} と送る')
+def _(ctx, url, body, name=None):
+    c = user(ctx, name.strip('"')) if name else Client(srv(ctx))
+    ctx.res = c.request("POST", "/contact", form={"kind": "removal", "url": url, "body": body, "email": "me@example.com"})
+
+
+@when(rf'よそのサイトから 削除依頼のページに {q("body")} と送られる')
+def _(ctx, body):
+    ctx.res = Client(srv(ctx)).request("POST", "/contact", form={"kind": "other", "body": body}, origin="https://evil.example")
+
+
+@when(rf'ログインしていない人が 問い合わせを (?P<n>\d+) 回続けて送る')
+def _(ctx, n):
+    c = Client(srv(ctx))
+    ctx.results = [c.request("POST", "/contact", form={"kind": "other", "body": f"問い合わせ {i + 1}"}) for i in range(int(n))]
+    ctx.res = ctx.results[-1]
+
+
+@then(r'(?P<n>\d+) 回目は断られる')
+def _(ctx, n):
+    statuses = [r.status for r in ctx.results]
+    assert all(s == 200 for s in statuses[:int(n) - 1]) and statuses[int(n) - 1] == 429, statuses
+
+
+@then(rf'{q("name")} の 削除依頼・問い合わせの一覧に {q("body")} が(?P<shown>ある|ない)')
+def _(ctx, name, body, shown):
+    res = expect_ok(user(ctx, name).get("/api/admin/inquiries?status=open"))
+    bodies = [i["body"] for i in res.data["items"]]
+    assert (body in bodies) == (shown == "ある"), bodies
+
+
+@when(rf'{q("name")} が 問い合わせ {q("body")} を対応済みにする')
+def _(ctx, name, body):
+    res = expect_ok(user(ctx, name).get("/api/admin/inquiries?status=open"))
+    q_id = next(i["id"] for i in res.data["items"] if i["body"] == body)
+    expect_ok(user(ctx, name).request("POST", f"/api/admin/inquiries/{q_id}", {"status": "done"}))
+
+
+@then(rf'{q("name")} は 削除依頼・問い合わせの一覧を見られない')
+def _(ctx, name):
+    res = user(ctx, name).get("/api/admin/inquiries")
+    assert res.status in (403, 404), res
+
+
+@then(rf'レスポンスのヘッダー {q("header")} に {q("value")} が含まれる')
+def _(ctx, header, value):
+    got = ctx.res.headers.get(header) or ""
+    assert value in got, f"{header}: {got!r}"
+
+
+@when(rf'{q("name")} が スレッド {q("title")} を削除しようとする')
+def _(ctx, name, title):
+    ctx.res = user(ctx, name).request("DELETE", f"/api/board/threads/{thread_id(ctx, title)}")

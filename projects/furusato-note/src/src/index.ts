@@ -8,11 +8,31 @@ import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
 import { boardRoutes } from './routes/board';
 import { pageRoutes } from './pages/routes';
+import { legalRoutes } from './pages/legal';
 import { imageApi, imageServe, cleanupImages } from './routes/images';
 import { now, DAY, CITY_CHANGE_INTERVAL } from './lib/util';
 
 const app = new Hono<AppEnv>();
 
+// セキュリティ用のヘッダー。HTML には CSP をつけ、外部のスクリプト・埋めこみ・フォーム送信先を許さない。
+// style の 'unsafe-inline' は地図のマス目の位置などで style 属性を使うため（スクリプトは許していない）。
+// 画像の配信（/img）は自分で、より厳しい CSP をつけている。静的ファイルは public/_headers でつける
+const PAGE_CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+  "connect-src 'self'", "font-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+app.use('*', async (c, next) => {
+  await next();
+  const h = c.res.headers;
+  h.set('X-Content-Type-Options', 'nosniff');
+  h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  h.set('X-Frame-Options', 'DENY');
+  h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  if ((h.get('Content-Type') ?? '').startsWith('text/html') && !h.has('Content-Security-Policy')) {
+    h.set('Content-Security-Policy', PAGE_CSP);
+  }
+});
 app.use('*', loadUser);
 app.route('/auth', authRoutes);
 
@@ -42,6 +62,7 @@ api.route('/', imageApi);
 app.route('/api', api);
 // 検索エンジンに見せる公開ページ（SSR）
 app.route('/', pageRoutes);
+app.route('/', legalRoutes);
 app.route('/', imageServe);
 
 app.notFound((c) => c.json({ error: '見つかりません' }, 404));

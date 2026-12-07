@@ -13,6 +13,7 @@
 | IS-01 | RQ-03 | FR-09 | | 09-expiry.feature | 2 シナリオ | 緑 |
 | IS-01 | RQ-09 | FR-10 | | 10-screens.feature | 6 シナリオ（配信のみ） | 緑 |
 | IS-01 | RQ-13 | FR-11 | NFR-03 | 11-public-board.feature | 14 シナリオ（SSR・noindex・sitemap・構造化データ・戻り先） | 緑 |
+| IS-02 | RQ-15 | FR-13 | NFR-03 | 13-release-basics.feature | 10 シナリオ（規約・同意・退会・解決の取り消し・削除依頼・管理者の削除・CSRF・連投の境界・ヘッダー） | 緑 |
 | IS-01 | RQ-14, RQ-10 | FR-12 | NFR-03 | 12-map-markdown-images.feature | 12 シナリオ（地図・書式・表・色と大きさ・記号のエスケープ・XSS・画像のメタデータ・公開範囲・掃除・枚数の境界） | 緑 |
 | 【要確認】 | RQ-10（タイムライン）〜12 | — | — | — | — | 未着手 |
 
