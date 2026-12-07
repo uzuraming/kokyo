@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  bdd:
+    name: Gherkin(振る舞い)テスト
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      # 同梱デモの feature を実行（依存ゼロ）
+      - name: 同梱デモの feature を実行
+        run: python3 bdd/run.py --features bdd/features --steps bdd/steps
+
+      # 各案件の feature を実行（存在すれば）。ステップ定義があるものだけ対象。
+      - name: 案件の feature を実行
+        run: |
+          shopt -s nullglob
+          fail=0
+          for proj in projects/*/; do
+            feat="${proj}02-behavior"
+            steps="${proj}tests/steps"
+            if [ -d "$feat" ] && [ -d "$steps" ]; then
+              echo "== $proj =="
+              python3 bdd/run.py --features "$feat" --steps "$steps" || fail=1
+            fi
+          done
+          exit $fail
+
+  unit-tests:
+    name: ユニットテスト
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: unittest（標準ライブラリのみ）
+        run: python3 -m unittest discover -s tests -v
+
+  estimation:
+    name: 見積りスクリプトのスモーク
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: estimate.py が動くこと
+        run: python3 estimation/estimate.py --batch estimation/plan.example.json
