@@ -13,7 +13,7 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": [
       "/api/*", "/auth/*",
-      "/", "/search", "/from/*", "/to/*", "/t/*", "/sitemap.xml", "/robots.txt"
+      "/", "/search", "/from/*", "/to/*", "/t/*", "/img/*", "/sitemap.xml", "/robots.txt"
     ]
   },
 
@@ -25,6 +25,11 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
+  ],
+
+  // 掲示板の画像（図・イラスト）。`npx wrangler r2 bucket create furusato-note-images` で作る
+  "r2_buckets": [
+    { "binding": "IMAGES", "bucket_name": "furusato-note-images" }
   ],
 
   // 期限切れのお得情報・セッションの掃除（毎日 JST 4:00 = UTC 19:00）

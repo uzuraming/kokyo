@@ -10,7 +10,7 @@ CREATE TABLE board_threads (
   residence_pref   TEXT NOT NULL,                 -- 住んでいる都道府県コード
   kind             TEXT NOT NULL CHECK (kind IN ('question', 'talk')),  -- 質問 / 雑談・情報
   title            TEXT NOT NULL CHECK (length(title) <= 60),
-  body             TEXT NOT NULL CHECK (length(body) <= 2000),
+  body             TEXT NOT NULL CHECK (length(body) <= 10000),  -- マークダウン
   solved_reply_id  TEXT,                          -- 質問のみ：質問者が選んだ回答
   reply_count      INTEGER NOT NULL DEFAULT 0,
   last_activity_at INTEGER NOT NULL,              -- 返信があると更新（一覧の並び順）
@@ -30,7 +30,7 @@ CREATE TABLE board_replies (
   id          TEXT PRIMARY KEY,
   thread_id   TEXT NOT NULL REFERENCES board_threads(id) ON DELETE CASCADE,
   user_id     TEXT NOT NULL REFERENCES users(id),
-  body        TEXT NOT NULL CHECK (length(body) <= 1000),
+  body        TEXT NOT NULL CHECK (length(body) <= 2000),  -- マークダウン（画像なし）
   created_at  INTEGER NOT NULL,
   deleted_at  INTEGER
 );

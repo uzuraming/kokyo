@@ -19,6 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import struct
+import zlib
 
 from gherkin_runner import given, when, then, step  # noqa: F401
 
@@ -61,6 +63,8 @@ class Response:
     def __init__(self, status, body, content_type, headers=None):
         self.status = status
         self.headers = headers
+        self.bytes = body
+        body = body.decode("utf-8", "replace")
         self.raw = body
         self.content_type = content_type or ""
         try:
@@ -84,10 +88,13 @@ class Client:
         self.no_redirect = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar), _NoRedirect)
         self.id = None
 
-    def request(self, method, path, body=None, origin=None, follow=True):
+    def request(self, method, path, body=None, origin=None, follow=True, raw=None, content_type=None):
         headers = {}
         data = None
-        if body is not None:
+        if raw is not None:
+            data = raw
+            headers["Content-Type"] = content_type
+        elif body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
         if method not in ("GET", "HEAD"):
@@ -96,9 +103,9 @@ class Client:
         opener = self.opener if follow else self.no_redirect
         try:
             with opener.open(req, timeout=30) as r:
-                return Response(r.status, r.read().decode("utf-8", "replace"), r.headers.get("Content-Type"), r.headers)
+                return Response(r.status, r.read(), r.headers.get("Content-Type"), r.headers)
         except urllib.error.HTTPError as e:
-            return Response(e.code, e.read().decode("utf-8", "replace"), e.headers.get("Content-Type"), e.headers)
+            return Response(e.code, e.read(), e.headers.get("Content-Type"), e.headers)
 
     def get(self, path):
         return self.request("GET", path)
@@ -796,3 +803,186 @@ def _(ctx, path):
 @then(r'戻り先は指定されない')
 def _(ctx):
     assert ctx.res.data.get("next") is None, ctx.res
+
+
+# ---- 地図・マークダウン・画像 ------------------------------------------------------
+
+def tile(ctx, pref):
+    """地図のタイル（<a> か <span>）の開始タグを返す"""
+    assert ctx.res.status == 200, ctx.res
+    m = re.search(rf'<(a|span) class="tile[^"]*"[^>]*title="{pref}[（"][^>]*>', ctx.res.raw)
+    assert m, f"地図に {pref} がありません"
+    return m
+
+
+@then(rf'地図の {q("pref")} は {q("path")} へのリンクである')
+def _(ctx, pref, path):
+    m = tile(ctx, pref)
+    assert m.group(1) == "a" and f'href="{path}"' in m.group(0), m.group(0)
+
+
+@then(rf'地図の {q("pref")} はリンクではない')
+def _(ctx, pref):
+    m = tile(ctx, pref)
+    assert m.group(1) == "span", m.group(0)
+
+
+def png_with_location():
+    """テスト用の 2x2 PNG。位置情報に見立てたテキストを tEXt チャンクに入れる"""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * 2 for _ in range(2))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+            + chunk(b"tEXt", b"GPS\x0035.6812N 139.7671E")
+            + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
+
+
+def image_id(ctx, label):
+    assert label in ctx.images, f"画像「{label}」がありません"
+    return ctx.images[label]
+
+
+def upload(ctx, client, label=None, data=None, content_type="image/png"):
+    if not hasattr(ctx, "images"):
+        ctx.images = {}
+    res = client.request("POST", "/api/images", raw=data or png_with_location(), content_type=content_type)
+    if res.status == 201 and label:
+        ctx.images[label] = res.data["id"]
+        ctx.image_owner = getattr(ctx, "image_owner", {})
+        ctx.image_owner[label] = client
+    ctx.res = res
+    return res
+
+
+@when(rf'{q("name")} が 位置情報入りの PNG 画像 {q("label")} を(?P<mode>アップロードする|アップロードしている)')
+def _(ctx, name, label, mode):
+    res = upload(ctx, user(ctx, name), label)
+    if mode == "アップロードしている":
+        expect_ok(res)
+
+
+@when(rf'{q("name")} が SVG 画像をアップロードする')
+def _(ctx, name):
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    upload(ctx, user(ctx, name), data=svg, content_type="image/svg+xml")
+
+
+@when(r'ログインしていない人が PNG 画像をアップロードする')
+def _(ctx):
+    upload(ctx, Client(srv(ctx)))
+
+
+@then(r'画像は受け付けられる')
+def _(ctx):
+    assert ctx.res.status == 201, ctx.res
+    assert ctx.res.data["markdown"] == f"![](/img/{ctx.res.data['id']})", ctx.res
+
+
+@then(rf'(?:{q("name")} には|ログインしていない人(?P<also>には|にも)) 画像 {q("label")} が(?P<seen>見える|見えない)')
+def _(ctx, label, seen, name=None, also=None):
+    client = user(ctx, name) if name else Client(srv(ctx))
+    res = client.get(f"/img/{image_id(ctx, label)}")
+    if seen == "見える":
+        assert res.status == 200 and res.content_type.startswith("image/"), res
+        assert res.headers.get("X-Content-Type-Options") == "nosniff"
+    else:
+        assert res.status == 404, res
+
+
+@then(rf'画像 {q("label")} から位置情報が消えている')
+def _(ctx, label):
+    body = ctx.image_owner[label].get(f"/img/{image_id(ctx, label)}").bytes
+    assert body.startswith(b"\x89PNG"), body[:8]
+    assert b"139.7671E" not in body and b"tEXt" not in body, "メタデータが残っている"
+
+
+@when(rf'{q("name")} が 画像 {q("label")} を載せて {q("pref")} 在住の {q("target")} 向けの話題 {q("title")} を立てる')
+def _(ctx, name, label, pref, target, title):
+    body = f"道順はこちら\n\n![図](/img/{image_id(ctx, label)})"
+    res = user(ctx, name).request("POST", "/api/board/threads", {
+        "origin": origin_slug(target), "to": PREF_SLUGS[pref], "kind": "talk", "title": title, "body": body})
+    if res.status == 201:
+        ctx.threads[title] = res.data["id"]
+    ctx.res = res
+
+
+@given(rf'{q("name")} が {q("pref")} 在住の {q("target")} 向けの話題 {q("title")} を次の本文で立てている')
+def _(ctx, name, pref, target, title):
+    res = expect_ok(user(ctx, name).request("POST", "/api/board/threads", {
+        "origin": origin_slug(target), "to": PREF_SLUGS[pref], "kind": "talk", "title": title, "body": ctx.text}))
+    ctx.threads[title] = res.data["id"]
+
+
+@when(rf'だれかが スレッド {q("title")} を開く')
+def _(ctx, title):
+    ctx.res = Client(srv(ctx)).get(f"/t/{thread_id(ctx, title)}")
+
+
+def article_html(ctx):
+    assert ctx.res.status == 200, ctx.res
+    m = re.search(r'<div class="md">(.*?)</div>', ctx.res.raw, re.S)
+    assert m, "本文がありません"
+    return m.group(1)
+
+
+@then(rf'本文の HTML に {q("text")} が(?P<inc>含まれる|含まれない)')
+def _(ctx, text, inc):
+    html = article_html(ctx)
+    assert (text in html) == (inc == "含まれる"), f"「{text}」が{inc}はず: {html}"
+
+
+@when(rf'{q("name")} が {q("src")} をプレビューする')
+def _(ctx, name, src):
+    ctx.res = expect_ok(user(ctx, name).request("POST", "/api/board/preview", {"body": src.replace("\\n", "\n")}))
+
+
+@then(rf'プレビューに {q("text")} が含まれる')
+def _(ctx, text):
+    assert text in ctx.res.data["html"], ctx.res.data["html"]
+
+
+@then(rf'ページの共有画像は 画像 {q("label")} である')
+def _(ctx, label):
+    m = re.search(r'<meta property="og:image" content="([^"]*)"', ctx.res.raw)
+    assert m and urllib.parse.urlparse(m.group(1)).path == f"/img/{image_id(ctx, label)}", m and m.group(1)
+
+
+@when(rf'{q("name")} が スレッド {q("title")} を削除する')
+def _(ctx, name, title):
+    expect_ok(user(ctx, name).request("DELETE", f"/api/board/threads/{thread_id(ctx, title)}"))
+
+
+@when(rf'画像 {q("label")} のアップロードから (?P<days>\d+) 日たつ')
+def _(ctx, label, days):
+    db_exec(ctx, "UPDATE board_images SET created_at = created_at - ? WHERE id = ?", int(days) * DAY, image_id(ctx, label))
+
+
+@then(rf'画像 {q("a")} と 画像 {q("b")} は残っていない')
+def _(ctx, a, b):
+    for label in (a, b):
+        rows = db_exec(ctx, "SELECT id FROM board_images WHERE id = ?", image_id(ctx, label))
+        assert not rows, f"画像「{label}」が残っている"
+
+
+@given(rf'{q("name")} が 位置情報入りの PNG 画像を (?P<n>\d+) 枚アップロードしている')
+def _(ctx, name, n):
+    for i in range(int(n)):
+        expect_ok(upload(ctx, user(ctx, name), f"連番{i + 1}"))
+
+
+@when(rf'{q("name")} が 画像を (?P<n>\d+) 枚載せて {q("pref")} 在住の {q("target")} 向けの話題 {q("title")} を立てる')
+def _(ctx, name, n, pref, target, title):
+    body = "\n\n".join(f"![図{i + 1}](/img/{image_id(ctx, f'連番{i + 1}')})" for i in range(int(n)))
+    res = user(ctx, name).request("POST", "/api/board/threads", {
+        "origin": origin_slug(target), "to": PREF_SLUGS[pref], "kind": "talk", "title": title, "body": body})
+    if res.status == 201:
+        ctx.threads[title] = res.data["id"]
+    ctx.res = res
+
+
+@then(rf'ページ {q("title")} に画像が (?P<n>\d+) 枚表示される')
+def _(ctx, title, n):
+    ctx.res = Client(srv(ctx)).get(f"/t/{thread_id(ctx, title)}")
+    assert len(re.findall(r'<img src="/img/', article_html(ctx))) == int(n), article_html(ctx)

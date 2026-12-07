@@ -8,6 +8,7 @@ import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
 import { boardRoutes } from './routes/board';
 import { pageRoutes } from './pages/routes';
+import { imageApi, imageServe, cleanupImages } from './routes/images';
 import { now, DAY, CITY_CHANGE_INTERVAL } from './lib/util';
 
 const app = new Hono<AppEnv>();
@@ -36,10 +37,12 @@ api.route('/', moderationRoutes);
 api.route('/', accountRoutes);
 api.route('/', adminRoutes);
 api.route('/', boardRoutes);
+api.route('/', imageApi);
 
 app.route('/api', api);
 // 検索エンジンに見せる公開ページ（SSR）
 app.route('/', pageRoutes);
+app.route('/', imageServe);
 
 app.notFound((c) => c.json({ error: '見つかりません' }, 404));
 app.onError((err, c) => {
@@ -51,7 +54,8 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
 
-  // 毎日の掃除：期限切れのお得情報を非表示に、期限切れのセッションと登録チケットを削除
+  // 毎日の掃除：期限切れのお得情報を非表示に、期限切れのセッションと登録チケットを削除、
+  // 使われなかった画像・削除されたスレッドの画像を R2 から削除
   async scheduled(_event: ScheduledController, env: Env) {
     const t = now();
     await env.DB.batch([
@@ -59,5 +63,6 @@ export default {
       env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(t),
       env.DB.prepare('DELETE FROM signup_tickets WHERE expires_at <= ?').bind(t),
     ]);
+    await cleanupImages(env, t);
   },
 } satisfies ExportedHandler<Env>;

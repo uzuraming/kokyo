@@ -148,3 +148,10 @@ export async function boardCounts(db: D1Database): Promise<BoardCount[]> {
 }
 
 export const regionsForSelect = () => REGIONS;
+
+/** スレッドに結びついた画像（id → 縦横） */
+export async function threadImages(db: D1Database, threadId: string) {
+  const { results } = await db.prepare('SELECT id, width, height FROM board_images WHERE thread_id = ?')
+    .bind(threadId).all<{ id: string; width: number; height: number }>();
+  return new Map(results.map((r) => [r.id, { width: r.width, height: r.height }]));
+}

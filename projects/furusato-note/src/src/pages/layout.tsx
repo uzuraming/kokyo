@@ -2,6 +2,7 @@ import type { Child } from 'hono/jsx';
 import type { User } from '../types';
 import type { ThreadItem, ReplyItem } from './data';
 import { boardPath, originLabel, PREFS, REGIONS } from '../lib/geo';
+import { markdownToPlain } from '../lib/markdown';
 
 export const SITE_NAME = 'ふるさとノート';
 const KINDS: Record<string, string> = { migrant: '移住組', student: '学生' };
@@ -24,6 +25,7 @@ export type PageMeta = {
   path: string;            // canonical のパス（クエリ込み）
   noindex?: boolean;
   jsonLd?: unknown[];
+  image?: string;          // og:image（絶対 URL）
 };
 
 export function Layout(props: {
@@ -48,7 +50,8 @@ export function Layout(props: {
         <meta property="og:description" content={meta.description} />
         <meta property="og:url" content={url} />
         <meta property="og:locale" content="ja_JP" />
-        <meta name="twitter:card" content="summary" />
+        {meta.image && <meta property="og:image" content={meta.image} />}
+        <meta name="twitter:card" content={meta.image ? 'summary_large_image' : 'summary'} />
         <link rel="stylesheet" href="/style.css" />
         {(meta.jsonLd ?? []).map((d) => <JsonLd data={d} />)}
         <script type="module" src="/board.js"></script>
@@ -144,7 +147,7 @@ export function ThreadCard({ t, showBoard = false }: { t: ThreadItem; showBoard?
         {showBoard && <span class="badge cat">{t.residence.name}在住</span>}
       </div>
       <h3 class="thread-title"><a href={`/t/${t.id}`}>{t.title}</a></h3>
-      <p class="excerpt">{t.body.length > 80 ? `${t.body.slice(0, 80)}…` : t.body}</p>
+      <p class="excerpt">{excerpt(t.body, 80)}</p>
       <div class="meta">
         <span class="nick">{t.author.nickname}</span>
         {t.author.official && <span class="badge official">運営</span>}
@@ -182,6 +185,47 @@ export function SearchForm({ from, to }: { from?: string; to?: string }) {
       <button type="submit">掲示板をさがす</button>
     </form>
   );
+}
+
+/** マークダウンの本文から記号を除いて、先頭 n 文字 */
+export function excerpt(body: string, n: number) {
+  const plain = markdownToPlain(body);
+  return plain.length > n ? `${plain.slice(0, n)}…` : plain;
+}
+
+/** マークダウンの入力欄（書く / プレビュー、簡単なツールバー、画像の追加）。動きは public/board.js */
+export function MdEditor(props: { name: string; rows: number; max: number; images: boolean; label: string; placeholder?: string }) {
+  return (
+    <div class="md-editor" data-editor data-reply={props.images ? undefined : '1'}>
+      <div class="md-tabs">
+        <button type="button" class="md-tab active" data-tab="write" aria-pressed="true">書く</button>
+        <button type="button" class="md-tab" data-tab="preview" aria-pressed="false">プレビュー</button>
+      </div>
+      <div class="md-toolbar">
+        <button type="button" data-md="heading" title="見出し">見出し</button>
+        <button type="button" data-md="bold" title="太字"><b>B</b></button>
+        <button type="button" data-md="list" title="箇条書き">・リスト</button>
+        <button type="button" data-md="link" title="リンク">リンク</button>
+        {props.images && (
+          <label class="md-upload" title="画像（図・イラスト）を追加">
+            画像を追加<input type="file" accept="image/*" multiple data-upload />
+          </label>
+        )}
+      </div>
+      <textarea name={props.name} rows={props.rows} maxlength={props.max} required aria-label={props.label}
+        placeholder={props.placeholder}></textarea>
+      <div class="md md-preview" hidden></div>
+      <p class="hint">
+        マークダウンが使えます（# 見出し、**太字**、- 箇条書き、[文字](URL)）。
+        {props.images && '画像は JPEG・PNG・WebP などを選ぶと、縮小して位置情報を消してから載せます。'}
+      </p>
+    </div>
+  );
+}
+
+/** サーバーで変換済みの（安全な）HTML を入れる */
+export function Markdown({ html }: { html: string }) {
+  return <div class="md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export const boardLink = (t: ThreadItem) => boardPath(t.origin, t.residence);

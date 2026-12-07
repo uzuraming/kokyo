@@ -33,6 +33,7 @@ curl で叩くときは、書き込み系に `Origin: http://localhost:8787` ヘ
 
 ```bash
 npx wrangler d1 create furusato-note-db     # 出た database_id を wrangler.jsonc に書く
+npx wrangler r2 bucket create furusato-note-images   # 掲示板の画像（図・イラスト）
 npm run db:migrate:remote
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
@@ -70,6 +71,9 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 | POST | /api/board/threads/:id/replies | 返信・回答 `{body}` |
 | DELETE | /api/board/replies/:id | 自分の返信を削除 |
 | POST | /api/board/threads/:id/solve | 質問を解決済みにする `{reply_id}`（`null` で取り消し） |
+| POST | /api/board/preview | マークダウンのプレビュー `{body, reply?}` → `{html}` |
+| POST | /api/images | 画像をアップロード（本文は画像そのもの。JPEG/PNG/WebP、5MBまで）→ `{id, url, markdown}` |
+| GET | /img/:id | 画像の配信。スレッドに使われるまでは本人だけ、使われたら誰でも、スレッドが消えたら 404 |
 | POST | /api/register | プロフィール登録 `{nickname, hometown_pref, city_code, kind, is_adult}` |
 | GET | /api/feed?scope=city\|hometown&kind=&cursor= | タイムライン（20件ずつ） |
 | GET | /api/issues?status=open\|solved&category=&cursor= | 同じ街の困りごと一覧 |
@@ -95,12 +99,12 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 
 | パス | ページ | 検索に載せる条件 |
 |---|---|---|
-| / | トップ（出身地 × 住んでいる都道府県の検索フォーム、新着、にぎわっている掲示板） | 常に |
+| / | トップ（日本地図で出身地を選ぶ、検索フォーム、新着、にぎわっている掲示板） | 常に |
 | /search?from=&to= | 検索 → 掲示板の URL へ 302 | 載せない（robots.txt） |
 | /from/:地域/to/:県 | 地域 × 都道府県の掲示板（例: `/from/shikoku/to/hokkaido`）。県単位の話題も含む | スレッドが1件以上 |
 | /from/:県/to/:県 | 都道府県 × 都道府県の掲示板（例: `/from/kochi/to/hokkaido`）。その地域全体の話題もあわせて表示 | **その県の**スレッドが1件以上（地域の話題だけでは載せない） |
-| /to/:県 | 住んでいる都道府県のハブ | 掲示板が1つ以上 |
-| /from/:地域 または /from/:県 | 出身地のハブ | 掲示板が1つ以上 |
+| /to/:県 | 住んでいる都道府県のハブ（日本地図で出身地を選ぶ） | 掲示板が1つ以上 |
+| /from/:地域 または /from/:県 | 出身地のハブ（日本地図で住んでいるところを選ぶ） | 掲示板が1つ以上 |
 | /t/:id | 質問・話題（質問は QAPage、話題は DiscussionForumPosting の構造化データ） | 常に |
 | /sitemap.xml, /robots.txt | 上の「載せる」ページだけを列挙 / `/app` `/api` `/auth` `/search` を除外 | — |
 
@@ -109,6 +113,23 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 - 中身のないページは `noindex, follow`。しきい値は `src/pages/data.ts` の `INDEX_MIN_THREADS`
 - 公開ページには投稿者のニックネームと区分（移住組/学生）だけを出し、住んでいる市は出さない
 - ログイン中はブロックした相手の投稿を出さない。そのため HTML はキャッシュさせない（`no-cache` / `private, no-store`）
+
+### 日本地図
+
+`src/pages/map.tsx` のタイル地図（1県 = 1マス、12×12 のグリッド、地方ごとに色分け）。各マスはただのリンクなので、
+JavaScript なしでも検索エンジンでもたどれる。投稿が多い県ほど色が濃い。トップ → 出身地 → 住んでいるところ の2段階で選ぶ。
+
+### マークダウンと画像
+
+- 質問・話題の本文と返信はマークダウンで書ける。使える記法は `# 見出し`（表示は h2〜）、`**太字**`、`*斜体*`、`` `コード` ``、
+  ```` ``` ```` のコードブロック、`- 箇条書き`、`1. 番号つき`、`> 引用`、`---`、`[文字](URL)`、URL の自動リンク、`![説明](/img/…)`
+- 変換は `src/lib/markdown.ts`（依存なしの自前実装）。HTML はすべてエスケープしてから組み立てるので、生の HTML は文字として出る。
+  リンクは `http(s)` とサイト内のパスだけ。外部リンクには `rel="nofollow ugc noopener"` をつける
+- 画像は本文（スレッドの最初の投稿）だけに載せられる。返信には載せられない
+- ブラウザで長辺 1600px に縮小して WebP にしてから送る（SVG などもここで画像になる）。サーバーでも先頭のバイトで形式を判定し、
+  JPEG の EXIF/XMP/IPTC/コメント、PNG のテキスト・EXIF・時刻、WebP の EXIF/XMP を消してから R2 に保存する（`src/lib/image.ts`）
+- 使われなかった画像（1日以上）と、消されたスレッドの画像は毎日の掃除で R2 と DB から消す
+- 最初の画像はページの `og:image`（SNS で共有したときのサムネイル）になる
 
 ## アプリ（/app、ログイン後）
 
@@ -141,7 +162,8 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 - 通報の処理は同じ対象への未処理の通報をまとめて同じ結果にする。管理者自身・他の管理者は利用停止にできない
 - 公開掲示板は誰でも読めるが、書きこめるのはログインした人だけ。出身地・住んでいる県が違う人でも書ける
 - スレッドはタイムラインの投稿と合わせて1時間に10件まで、掲示板の返信は1時間に30件まで。管理者は制限なし（「運営」と表示）
-- 掲示板の本文は2000字、返信は1000字、タイトルは60字まで
+- 掲示板の本文は10000字（マークダウン）、返信は2000字、タイトルは60字まで
+- 画像は JPEG・PNG・WebP の静止画、1枚5MB・長辺8000pxまで、1つのスレッドに10枚まで、アップロードは1時間に30枚まで（管理者は制限なし）
 
 ## コード構成
 
@@ -152,11 +174,14 @@ src/routes/posts.ts      タイムライン、困りごと、投稿、返信、�
 src/routes/moderation.ts 通報、ブロック
 src/routes/account.ts    引っ越し、ブロック一覧
 src/routes/admin.ts      通報の管理（管理者のみ）
-src/routes/board.ts      公開掲示板の書きこみ API
-src/pages/               公開ページの SSR（routes.tsx / layout.tsx / data.ts）
+src/routes/board.ts      公開掲示板の書きこみ API、マークダウンのプレビュー
+src/routes/images.ts     画像のアップロード・配信・掃除（R2）
+src/pages/               公開ページの SSR（routes.tsx / layout.tsx / map.tsx / data.ts）
+src/lib/markdown.ts      マークダウン → HTML（安全な記法だけ）
+src/lib/image.ts         画像の形式判定とメタデータの除去
 src/lib/geo.ts           都道府県・地方区分・URL の slug
 src/lib/util.ts          入力チェックと共通処理
-migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理、0003 公開掲示板）
+migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理、0003 公開掲示板、0004 掲示板の画像）
 public/                  アプリ（index.html / app.js / labels.js）、公開ページ用の board.js、共通の style.css
 ```
 
@@ -173,6 +198,6 @@ python3 bdd/run.py --features projects/furusato-note/02-behavior --steps project
 
 ## まだないもの
 
-- 画像投稿（R2）、広告、事業者の「お店からのお知らせ」（仕様の確認待ち。`../00-intake/open-questions.md`）
+- タイムラインの投稿への画像（`post_images` テーブルはあるが未使用）、広告、事業者の「お店からのお知らせ」（仕様の確認待ち。`../00-intake/open-questions.md`）
 - 市区町村マスタ（今は政令指定都市だけを選択肢に出し、ほかは地方公共団体コードを直接入力）
 - 画面のデザインはモック未受領のため仮。モックを受け取ったら合わせる

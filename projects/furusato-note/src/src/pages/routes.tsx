@@ -5,12 +5,14 @@ import {
   type Origin, type Pref, PREFS, PREF_BY_SLUG, REGIONS, boardPath, boardTitle, originFromSlug, originLabel, validBoard,
 } from '../lib/geo';
 import {
-  boardCounts, boardIndexable, boardThreads, loadThread, recentThreads, threadReplies,
+  boardCounts, boardIndexable, boardThreads, loadThread, recentThreads, threadImages, threadReplies,
   type BoardCount,
 } from './data';
 import {
-  Author, Breadcrumb, Layout, SITE_NAME, SearchForm, ThreadCard, breadcrumbLd, isoDate, type PageMeta,
+  Author, Breadcrumb, Layout, Markdown, MdEditor, SITE_NAME, SearchForm, ThreadCard, breadcrumbLd, excerpt, isoDate, type PageMeta,
 } from './layout';
+import { imageIdsIn, markdownToPlain, renderMarkdown } from '../lib/markdown';
+import { JapanMap } from './map';
 
 // 検索エンジンに見せる公開ページ（SSR）。ログインなしで読める。
 
@@ -70,7 +72,19 @@ pageRoutes.get('/', async (c) => {
       <section class="hero">
         <h1>地元を離れて暮らす人の掲示板</h1>
         <p class="lead">出身地と、今住んでいるところを選ぶと、同じ境遇の人の質問や話題が見られます。</p>
-        <SearchForm />
+        <JapanMap
+          label="① 出身地をタップ"
+          tile={(p) => ({
+            href: `/from/${p.slug}`,
+            count: counts.filter((b) => b.origin.type === 'pref' && b.origin.pref.code === p.code).reduce((n, b) => n + b.count, 0),
+          })}
+          legend="次の画面で、住んでいるところを選びます。色が濃いほど投稿があります。"
+        />
+        <p class="regions">地方ごと：{REGIONS.filter((r) => r.slug !== 'hokkaido').map((r) => <a class="chip" href={`/from/${r.slug}`}>{r.name}</a>)}</p>
+        <details class="search-alt">
+          <summary>リストから選ぶ</summary>
+          <SearchForm />
+        </details>
       </section>
       {popular.length > 0 && (
         <section>
@@ -213,7 +227,7 @@ function NewThreadBox({ c, o, to, path }: { c: Context<AppEnv>; o: Origin; to: P
           <label><input type="radio" name="kind" value="talk" /><span>話題・情報</span></label>
         </fieldset>
         <label>タイトル<input name="title" maxlength={60} required placeholder="例: 冬タイヤはいつ替えればいい？" /></label>
-        <label>本文<textarea name="body" rows={6} maxlength={2000} required></textarea></label>
+        <MdEditor name="body" rows={10} max={10000} images label="本文" />
         <div class="row end"><button type="submit">投稿する</button></div>
       </form>
     </details>
@@ -231,7 +245,8 @@ pageRoutes.get('/t/:id', async (c) => {
     const blocked = await db.prepare('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_user_id = ?').bind(me.id, t.author.id).first();
     if (blocked) return notFound(c);
   }
-  const replies = await threadReplies(db, t, me);
+  const [replies, images] = await Promise.all([threadReplies(db, t, me), threadImages(db, t.id)]);
+  const firstImage = imageIdsIn(t.body).find((id) => images.has(id));
   const origin = c.env.APP_ORIGIN;
   const path = `/t/${t.id}`;
   const board = boardPath(t.origin, t.residence);
@@ -245,7 +260,7 @@ pageRoutes.get('/t/:id', async (c) => {
   const mine = me?.id === t.author.id;
   const person = (a: { nickname: string }) => ({ '@type': 'Person', name: a.nickname });
   const answer = (r: (typeof replies)[number]) => ({
-    '@type': isQuestion ? 'Answer' : 'Comment', text: r.body, dateCreated: isoDate(r.created_at),
+    '@type': isQuestion ? 'Answer' : 'Comment', text: markdownToPlain(r.body), dateCreated: isoDate(r.created_at),
     author: person(r.author), url: `${origin}${path}#r-${r.id}`,
   });
   const solution = replies.find((r) => r.is_solution);
@@ -253,22 +268,24 @@ pageRoutes.get('/t/:id', async (c) => {
     ? {
       '@context': 'https://schema.org', '@type': 'QAPage',
       mainEntity: {
-        '@type': 'Question', name: t.title, text: t.body, answerCount: replies.length,
+        '@type': 'Question', name: t.title, text: markdownToPlain(t.body), answerCount: replies.length,
         dateCreated: isoDate(t.created_at), author: person(t.author),
         ...(solution ? { acceptedAnswer: answer(solution) } : {}),
         ...(replies.some((r) => !r.is_solution) ? { suggestedAnswer: replies.filter((r) => !r.is_solution).map(answer) } : {}),
       },
     }
     : {
-      '@context': 'https://schema.org', '@type': 'DiscussionForumPosting', headline: t.title, text: t.body,
+      '@context': 'https://schema.org', '@type': 'DiscussionForumPosting', headline: t.title, text: markdownToPlain(t.body),
+      ...(firstImage ? { image: `${origin}/img/${firstImage}` } : {}),
       datePublished: isoDate(t.created_at), author: person(t.author), url: origin + path,
       comment: replies.map(answer),
     };
 
   return render(c, {
     title: `${t.title} — ${originLabel(t.origin)}で${t.residence.name}に住む人の掲示板 | ${SITE_NAME}`,
-    description: t.body.replace(/\s+/g, ' ').slice(0, 110),
+    description: excerpt(t.body, 110),
     path,
+    image: firstImage ? `${origin}/img/${firstImage}` : undefined,
     jsonLd: [ld, breadcrumbLd(origin, crumbs)],
   }, (
     <>
@@ -281,7 +298,7 @@ pageRoutes.get('/t/:id', async (c) => {
           <span class="badge cat">{t.residence.name}在住</span>
         </div>
         <h1 class="thread-title">{t.title}</h1>
-        <p class="body">{t.body}</p>
+        <Markdown html={renderMarkdown(t.body, { allowImages: true, images })} />
         <Author a={t.author} t={t.created_at} />
         {me && (
           <div class="actions">
@@ -296,7 +313,7 @@ pageRoutes.get('/t/:id', async (c) => {
       {replies.map((r) => (
         <article id={`r-${r.id}`} class={`reply${r.is_solution ? ' solution' : ''}`}>
           {r.is_solution && <div class="badges"><span class="badge solved">解決につながった回答</span></div>}
-          <p class="body">{r.body}</p>
+          <Markdown html={renderMarkdown(r.body, { allowImages: false })} />
           <Author a={r.author} t={r.created_at} />
           {me && (
             <div class="actions">
@@ -316,8 +333,8 @@ pageRoutes.get('/t/:id', async (c) => {
       {me
         ? (
           <form class="stack reply-form" data-form="reply" data-thread={t.id}>
-            <textarea name="body" rows={4} maxlength={1000} required aria-label="返信"
-              placeholder={isQuestion ? '知っていることを教えてください（誰でも読めます）' : '返信する（誰でも読めます）'}></textarea>
+            <MdEditor name="body" rows={4} max={2000} images={false} label="返信"
+              placeholder={isQuestion ? '知っていることを教えてください（誰でも読めます）' : '返信する（誰でも読めます）'} />
             <div class="row end"><button type="submit">{isQuestion ? '回答する' : '返信する'}</button></div>
           </form>
         )
@@ -350,7 +367,19 @@ pageRoutes.get('/to/:to', async (c) => {
     <>
       <Breadcrumb items={crumbs} />
       <h1 class="section">{to.name}で暮らす、ほかの地域出身の人の掲示板</h1>
-      <SearchForm to={to.slug} />
+      <JapanMap
+        label="出身地をタップ"
+        tile={(p) => {
+          const o = originFromSlug(p.slug)!;
+          return {
+            href: validBoard(o, to) ? boardPath(o, to) : null,
+            current: p.code === to.code,
+            count: prefs.find((b) => b.origin.slug === p.slug)?.count,
+          };
+        }}
+        legend={`枠のついたマスが${to.name}です。`}
+      />
+      <details class="search-alt"><summary>リストから選ぶ</summary><SearchForm to={to.slug} /></details>
       {regions.length > 0 && <><h2 class="section">出身地域ごと</h2><BoardList items={regions} label={(b) => `${b.origin.name}出身`} /></>}
       {prefs.length > 0 && <><h2 class="section">出身の都道府県ごと</h2><BoardList items={prefs} label={(b) => `${b.origin.name}出身`} /></>}
       {counts.length === 0 && (
@@ -384,7 +413,16 @@ pageRoutes.get('/from/:from', async (c) => {
     <>
       <Breadcrumb items={crumbs} />
       <h1 class="section">{o.name}出身で、地元を離れて暮らす人の掲示板</h1>
-      <SearchForm from={o.slug} />
+      <JapanMap
+        label={`② ${o.name}出身。いま住んでいるところをタップ`}
+        tile={(p) => ({
+          href: validBoard(o, p) ? boardPath(o, p) : null,
+          current: o.type === 'pref' ? p.code === o.pref.code : o.region.prefs.includes(p.code),
+          count: counts.find((b) => b.residence.code === p.code)?.count,
+        })}
+        legend={`枠のついたマスが${o.name}です。色が濃いほど投稿があります。`}
+      />
+      <details class="search-alt"><summary>リストから選ぶ</summary><SearchForm from={o.slug} /></details>
       {counts.length > 0
         ? <><h2 class="section">住んでいる都道府県ごと</h2><BoardList items={counts} label={(b) => `${b.residence.name}に住む人`} /></>
         : <p class="empty">まだ投稿がありません。</p>}
