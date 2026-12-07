@@ -1,0 +1,7 @@
+[
+  { "task_type": "requirement", "complexity": "M", "characteristics": ["intake"], "count": 1 },
+  { "task_type": "feature", "complexity": "M", "characteristics": ["ui"], "count": 1 },
+  { "task_type": "feature", "complexity": "S", "characteristics": ["crud", "api"], "count": 1 },
+  { "task_type": "feature", "complexity": "M", "characteristics": ["crud", "auth"], "count": 1 },
+  { "task_type": "test", "complexity": "M", "characteristics": ["e2e", "gherkin"], "count": 1 }
+]

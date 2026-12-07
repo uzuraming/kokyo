@@ -19,6 +19,20 @@ jobs:
       - name: 同梱デモの feature を実行
         run: python3 bdd/run.py --features bdd/features --steps bdd/steps
 
+      # 案件の実装が Node 製なら、feature 実行の前に依存を入れて型チェックする
+      # （src/package-lock.json がある案件だけが対象）
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 案件の Node 依存を入れて型チェック
+        run: |
+          shopt -s nullglob
+          for lock in projects/*/src/package-lock.json; do
+            dir="$(dirname "$lock")"
+            echo "== $dir =="
+            (cd "$dir" && npm ci --no-audit --no-fund && npm run typecheck --if-present)
+          done
+
       # 各案件の feature を実行（存在すれば）。ステップ定義があるものだけ対象。
       - name: 案件の feature を実行
         run: |

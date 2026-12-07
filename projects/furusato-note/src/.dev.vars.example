@@ -1,0 +1,5 @@
+# このファイルを .dev.vars にコピーして値を入れる（.dev.vars は git に入れない）
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# ローカルだけで使う開発用ログイン（/auth/dev-login）を有効にする
+DEV_LOGIN=1

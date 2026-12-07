@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "furusato-note",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+
+  // 画面（public/）は静的ファイルとして配信。/api と /auth だけ Worker が先に受ける
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/auth/*"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "furusato-note-db",
+      // `npx wrangler d1 create furusato-note-db` の出力で置き換える
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // 期限切れのお得情報・セッションの掃除（毎日 JST 4:00 = UTC 19:00）
+  "triggers": { "crons": ["0 19 * * *"] },
+
+  "vars": {
+    "APP_ORIGIN": "http://localhost:8787",
+    "DEV_LOGIN": "0"
+  }
+  // 秘密情報は `wrangler secret put GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` で登録
+  // ローカルでは .dev.vars に書く（.dev.vars.example を参照）
+}
