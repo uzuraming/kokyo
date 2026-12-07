@@ -199,6 +199,12 @@ export function excerpt(body: string, n: number) {
  * エディタに何が貼られても、公開ページに出るのは決めた書式だけ。
  * JavaScript が動かない環境ではテキストエリア（マークダウン）がそのまま使える。
  */
+const COLOR_CHOICES = [
+  ['', '標準'], ['red', '赤'], ['blue', '青'], ['green', '緑'], ['orange', 'オレンジ'], ['gray', 'グレー'],
+] as const;
+// fontSize の値（エディタ）→ 表示では s-small / s-large / s-xlarge になる
+const SIZE_CHOICES = [['2', '小', 'small'], ['', '標準', ''], ['5', '大', 'large'], ['6', '特大', 'xlarge']] as const;
+
 export function RichEditor(props: { name: string; rows: number; max: number; images: boolean; label: string; placeholder?: string }) {
   const btn = (cmd: string, title: string, label: Child) => (
     <button type="button" data-cmd={cmd} title={title} aria-label={title} aria-pressed="false">{label}</button>
@@ -214,11 +220,36 @@ export function RichEditor(props: { name: string; rows: number; max: number; ima
         {btn('ol', '番号つき', '1.')}
         {btn('quote', '引用', '“ ”')}
         {btn('link', 'リンク', 'リンク')}
+        <button type="button" data-pop="color" title="文字の色" aria-label="文字の色" aria-expanded="false">色</button>
+        <button type="button" data-pop="size" title="文字の大きさ" aria-label="文字の大きさ" aria-expanded="false">サイズ</button>
+        {btn('table', '表', '表')}
         {props.images && (
           <label class="rte-upload" title="画像（図・イラスト）を追加">
             画像<input type="file" accept="image/*" multiple data-upload />
           </label>
         )}
+        <div class="rte-pop" data-for="color" role="group" aria-label="文字の色" hidden>
+          {COLOR_CHOICES.map(([key, label]) => (
+            <button type="button" data-cmd="color" data-value={key} title={label}>
+              <span class={`swatch${key ? ` c-${key}` : ''}`}>A</span>{label}
+            </button>
+          ))}
+        </div>
+        <div class="rte-pop" data-for="size" role="group" aria-label="文字の大きさ" hidden>
+          {SIZE_CHOICES.map(([value, label, cls]) => (
+            <button type="button" data-cmd="size" data-value={value}>
+              <span class={cls ? `s-${cls}` : undefined}>{label}</span>
+            </button>
+          ))}
+        </div>
+        <div class="rte-tabletools" role="group" aria-label="表の編集" hidden>
+          <span class="hint">表：</span>
+          <button type="button" data-cmd="row-add">行を追加</button>
+          <button type="button" data-cmd="col-add">列を追加</button>
+          <button type="button" data-cmd="row-del">行を削除</button>
+          <button type="button" data-cmd="col-del">列を削除</button>
+          <button type="button" data-cmd="table-del">表を削除</button>
+        </div>
       </div>
       <div class="rte-area md" contenteditable role="textbox" aria-multiline="true" aria-label={props.label}
         data-placeholder={props.placeholder ?? ''} style={`min-height:${props.rows * 1.7}em`} hidden></div>

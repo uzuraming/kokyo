@@ -205,7 +205,7 @@ details.search-alt summary { cursor: pointer; color: var(--accent); font-size: 1
 /* マークダウン（入力） */
 .rte { display: flex; flex-direction: column; gap: 6px; }
 .rte-toolbar { display: flex; flex-wrap: wrap; gap: 4px; position: sticky; top: 46px; z-index: 2; background: var(--bg); padding: 2px 0; }
-.rte-toolbar button, .rte-upload { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; min-width: 36px; font-size: 13px; font-weight: 400; cursor: pointer; display: inline-flex; flex-direction: row; align-items: center; justify-content: center; position: relative; }
+.rte-toolbar > button, .rte-upload, .rte-pop button, .rte-tabletools button { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; min-width: 36px; font-size: 13px; font-weight: 400; cursor: pointer; display: inline-flex; flex-direction: row; align-items: center; justify-content: center; position: relative; }
 .rte-toolbar button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .rte-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .rte-upload:focus-within { outline: 2px solid var(--accent); }
@@ -216,3 +216,19 @@ details.search-alt summary { cursor: pointer; color: var(--accent); font-size: 1
 .rte-hint { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .rte-count { margin-left: auto; order: 2; font-variant-numeric: tabular-nums; }
 .rte-count.over { color: var(--danger, #b3261e); font-weight: 700; }
+
+/* 文字の色・大きさ（公開ページはマークダウンから class で、エディタは <font> で表示する） */
+.c-red { color: #C62828; } .c-blue { color: #1565C0; } .c-green { color: #2E7D32; } .c-orange { color: #E65100; } .c-gray { color: #757575; }
+.s-small, .rte-area font[size="1"], .rte-area font[size="2"] { font-size: .85em; }
+.rte-area font[size="3"] { font-size: 1em; }
+.s-large, .rte-area font[size="4"], .rte-area font[size="5"] { font-size: 1.25em; }
+.s-xlarge, .rte-area font[size="6"], .rte-area font[size="7"] { font-size: 1.6em; line-height: 1.4; }
+.rte-pop, .rte-tabletools { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.rte-pop[hidden], .rte-tabletools[hidden] { display: none; }
+.rte-pop button { gap: 4px; }
+.rte-pop .swatch { font-weight: 700; }
+.rte-tabletools .hint { margin: 0; align-self: center; }
+.rte-toolbar > button[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }
+.md th { background: #F8F1E8; font-weight: 700; text-align: left; }
+.md th, .md td { min-width: 3em; vertical-align: top; }

@@ -7,6 +7,8 @@
 //   段落（改行はそのまま改行）、--- 区切り線、> 引用、- / * / 1. 箇条書き、``` コード ```
 //   **太字**、*斜体*、`コード`、[文字](URL)、URL の自動リンク、![説明](/img/<id>)
 //   \* のようにバックスラッシュをつけた記号はそのままの文字（リッチテキストエディタが書き出すときに使う）
+//   | 表 | の | 行 |（2行目は | --- | --- |。1行目が見出し）
+//   {red large:文字} 文字の色・大きさ（独自の書き方。決まった色・大きさの名前だけ。class にして出す）
 // 制限：
 //   - リンクは http / https と、このサイト内のパス（/...）だけ。外部リンクには nofollow ugc をつける
 //   - 画像はこのサイトにアップロードしたもの（/img/<id>）だけ。返信では画像を出さない
@@ -25,6 +27,12 @@ const isInternal = (url: string) => /^\/(?!\/)[^\s\\]*$/.test(url);
 
 // ---- インライン ----------------------------------------------------------------
 
+// 文字の色と大きさ（エディタのパレットと同じ。ここにない名前は書式にしない）
+export const TEXT_COLORS = ['red', 'blue', 'green', 'orange', 'gray'] as const;
+export const TEXT_SIZES = ['small', 'large', 'xlarge'] as const;
+const STYLE_KEY = `(?:${[...TEXT_COLORS, ...TEXT_SIZES].join('|')})`;
+const STYLE_SRC = `\\{(${STYLE_KEY}(?: ${STYLE_KEY})*):((?:\\\\[{}]|[^{}\\n])+)\\}`;
+
 const ESCAPABLE = /\\([\\`*_{}[\]()#+\-.!>|~])/;
 
 // 先に出てきたものから順に解釈する
@@ -36,6 +44,7 @@ const INLINE_RE = new RegExp([
   /\*(?=[^\s*])([\s\S]*?[^\s*])\*/.source,                     // 8:   *em*
   /(https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&*+,;=%()]+)/.source, // 9:   bare URL（URL に使える ASCII だけ。日本語が続いても区切れる）
   ESCAPABLE.source,                                            // 10:  \* などの記号そのもの
+  STYLE_SRC,                                                   // 11,12: {red large:文字}
 ].join('|'), 'g');
 
 function linkHtml(href: string, inner: string) {
@@ -70,9 +79,20 @@ function inline(src: string, opts: Opts, inLink = false): string {
       out += (inLink ? escapeHtml(url) : linkHtml(url, escapeHtml(url))) + escapeHtml(rest);
     } else if (m[10] !== undefined) {
       out += escapeHtml(m[10]);
+    } else if (m[12] !== undefined) {
+      out += styledHtml(m[11], inline(m[12], opts, inLink));
     }
   }
   return out + escapeHtml(src.slice(last));
+}
+
+/** 色・大きさは1つずつ。class は決まった名前からしか作らない */
+function styledHtml(keys: string, inner: string) {
+  const list = keys.split(' ');
+  const color = list.filter((k) => (TEXT_COLORS as readonly string[]).includes(k)).pop();
+  const size = list.filter((k) => (TEXT_SIZES as readonly string[]).includes(k)).pop();
+  const cls = [color && `c-${color}`, size && `s-${size}`].filter(Boolean).join(' ');
+  return cls ? `<span class="${cls}">${inner}</span>` : inner;
 }
 
 function imageHtml(alt: string, src: string, opts: Opts) {
@@ -91,6 +111,33 @@ const UL = /^[ \t]*[-*+][ \t]+(.*)$/;
 const OL = /^[ \t]*\d{1,9}[.)][ \t]+(.*)$/;
 const QUOTE = /^[ \t]*>[ \t]?(.*)$/;
 const FENCE = /^[ \t]*(```|~~~)/;
+const TABLE_ROW = /^[ \t]*\|.*\|[ \t]*$/;
+const TABLE_SEP = /^[ \t]*\|([ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*$/;
+const MAX_COLUMNS = 20;
+
+const isTableStart = (lines: string[], i: number) =>
+  TABLE_ROW.test(lines[i]) && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]);
+
+/** | a | b \| c | → ['a', 'b \| c']（\| は区切りにしない） */
+function cells(line: string): string[] {
+  const body = line.trim().slice(1, -1);
+  const out: string[] = [];
+  let cur = '';
+  for (let k = 0; k < body.length; k += 1) {
+    if (body[k] === '\\' && k + 1 < body.length) { cur += body[k] + body[k + 1]; k += 1; continue; }
+    if (body[k] === '|') { out.push(cur.trim()); cur = ''; continue; }
+    cur += body[k];
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function tableHtml(head: string[], rows: string[][], opts: Opts) {
+  const n = Math.min(head.length, MAX_COLUMNS);
+  const row = (cs: string[], tag: 'th' | 'td') =>
+    `<tr>${Array.from({ length: n }, (_, k) => `<${tag}>${inline(cs[k] ?? '', opts)}</${tag}>`).join('')}</tr>`;
+  return `<table><thead>${row(head, 'th')}</thead><tbody>${rows.map((r) => row(r, 'td')).join('')}</tbody></table>`;
+}
 
 function blocks(lines: string[], opts: Opts, depth: number): string {
   const out: string[] = [];
@@ -116,6 +163,14 @@ function blocks(lines: string[], opts: Opts, depth: number): string {
       continue;
     }
     if (HR.test(line)) { out.push('<hr>'); i += 1; continue; }
+    if (isTableStart(lines, i)) {
+      const head = cells(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && TABLE_ROW.test(lines[i])) rows.push(cells(lines[i++]));
+      out.push(tableHtml(head, rows, opts));
+      continue;
+    }
     if (QUOTE.test(line)) {
       const body: string[] = [];
       while (i < lines.length && QUOTE.test(lines[i])) body.push(QUOTE.exec(lines[i++])![1]);
@@ -137,7 +192,7 @@ function blocks(lines: string[], opts: Opts, depth: number): string {
     }
     // 段落：空行・ほかのブロックが来るまで。改行は <br>
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i])
+    while (i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !HEADING.test(lines[i]) && !isTableStart(lines, i)
       && !HR.test(lines[i]) && !QUOTE.test(lines[i]) && !UL.test(lines[i]) && !OL.test(lines[i])) {
       para.push(lines[i++]);
     }
@@ -165,6 +220,9 @@ export function markdownToPlain(src: string): string {
     .replace(/\*\*(\S[\s\S]*?)\*\*/g, '$1')
     .replace(/\*(\S[\s\S]*?)\*/g, '$1')
     .replace(/`+([^`]+)`+/g, '$1')
+    .replace(new RegExp(STYLE_SRC, 'g'), '$2')
+    .replace(/^[ \t]*\|([ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*$/gm, '')
+    .replace(/(?<!\\)\|/g, ' ')
     .replace(new RegExp(ESCAPABLE.source, 'g'), '$1')
     .replace(/\s+/g, ' ')
     .trim();

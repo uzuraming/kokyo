@@ -100,7 +100,7 @@ const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL'
 const IMG_SRC = /^\/img\/[0-9a-f-]{36}$/;
 
 /** マークダウンの記号として読まれないように、文字の記号をエスケープする */
-const escText = (t) => t.replace(/[\\`*_[\]]/g, '\\$&');
+const escText = (t) => t.replace(/[\\`*_[\]{}|]/g, '\\$&');
 /** 行の先頭で見出し・箇条書き・引用・区切り線と読まれないようにする */
 const escLineStart = (line) => line
   .replace(/^(\s*)([#>+-])/, '$1\\$2')
@@ -112,19 +112,60 @@ function emphasize(inner, mark) {
   return m[2] ? `${m[1]}${mark}${m[2]}${mark}${m[3]}` : inner;
 }
 
-function inlineMd(node) {
+// 文字の色・大きさ。エディタでは <font color size> になるので、決まった名前に読みかえる
+const SIZE_BY_ATTR = { 1: 'small', 2: 'small', 4: 'large', 5: 'large', 6: 'xlarge', 7: 'xlarge' };
+const SIZE_BY_CSS = { 'x-small': 'small', small: 'small', large: 'large', 'x-large': 'large', 'xx-large': 'xlarge', 'xxx-large': 'xlarge' };
+let probe = null;
+/** どんな書き方の色でも rgb(...) にそろえる */
+function toRgb(color) {
+  if (!probe) { probe = document.createElement('i'); probe.hidden = true; document.body.appendChild(probe); }
+  probe.style.color = '';
+  probe.style.color = color;
+  return probe.style.color ? getComputedStyle(probe).color : '';
+}
+let palette = null; // rgb → 色の名前（ツールバーの色見本から作る）
+function colorName(color) {
+  if (!color) return null;
+  if (!palette) {
+    palette = new Map();
+    for (const b of document.querySelectorAll('.rte-pop [data-cmd=color][data-value]')) {
+      if (b.dataset.value) palette.set(getComputedStyle(b.querySelector('.swatch')).color, b.dataset.value);
+    }
+  }
+  return palette.get(toRgb(color)) ?? null;
+}
+function styleOf(el, inherited) {
+  let { color, size } = inherited;
+  if (el.tagName === 'FONT') {
+    if (el.hasAttribute('color')) color = colorName(el.getAttribute('color'));
+    if (el.hasAttribute('size')) size = SIZE_BY_ATTR[el.getAttribute('size')] ?? null;
+  }
+  if (el.style?.color) color = colorName(el.style.color);
+  if (el.style?.fontSize) size = SIZE_BY_CSS[el.style.fontSize] ?? null;
+  return { color, size };
+}
+const styleKeys = (st) => [st.color, st.size].filter(Boolean).join(' ');
+
+function inlineMd(node, st = { color: null, size: null }) {
   let out = '';
   for (const n of node.childNodes) {
-    if (n.nodeType === Node.TEXT_NODE) { out += escText(n.nodeValue.replace(/[\n ]/g, ' ')); continue; }
+    if (n.nodeType === Node.TEXT_NODE) {
+      const t = escText(n.nodeValue.replace(/[\n\u00a0]/g, ' '));
+      const keys = styleKeys(st);
+      const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(t);
+      out += keys && m[2] ? `${m[1]}{${keys}:${m[2]}}${m[3]}` : t;
+      continue;
+    }
     if (n.nodeType !== Node.ELEMENT_NODE) continue;
+    const inner = () => inlineMd(n, styleOf(n, st));
     switch (n.tagName) {
       case 'BR': out += '\n'; break;
-      case 'B': case 'STRONG': out += emphasize(inlineMd(n), '**'); break;
-      case 'I': case 'EM': out += emphasize(inlineMd(n), '*'); break;
+      case 'B': case 'STRONG': out += emphasize(inner(), '**'); break;
+      case 'I': case 'EM': out += emphasize(inner(), '*'); break;
       case 'CODE': out += n.textContent ? `\`${n.textContent.replace(/`/g, '')}\`` : ''; break;
       case 'A': {
         const href = n.getAttribute('href') || '';
-        const text = inlineMd(n).replace(/\n/g, ' ');
+        const text = inner().replace(/\n/g, ' ');
         const ok = /^(https?:\/\/|\/(?!\/))\S*$/.test(href) && text.trim();
         out += ok ? `[${text}](${href.replace(/[()]/g, encodeURIComponent)})` : text;
         break;
@@ -134,9 +175,12 @@ function inlineMd(node) {
         if (IMG_SRC.test(src)) out += `![${escText(n.alt || '図')}](${src})`;
         break;
       }
-      default: out += BLOCK_TAGS.has(n.tagName) ? `\n${inlineMd(n)}\n` : inlineMd(n);
+      default: out += BLOCK_TAGS.has(n.tagName) ? `\n${inner()}\n` : inner();
     }
   }
+  // 同じ色・大きさが続いたら1つにまとめる（{red:a}{red:b} → {red:ab}）
+  let prev;
+  do { prev = out; out = out.replace(/\{([a-z ]+):((?:\\[{}]|[^{}\n])*)\}\{\1:/g, '{$1:$2'); } while (out !== prev);
   return out;
 }
 
@@ -166,6 +210,14 @@ function blocksMd(root) {
     if (tag === 'H1' || tag === 'H2') { const t = oneLine(n); if (t) out.push(`# ${t}`); }
     else if (/^H[3-6]$/.test(tag)) { const t = oneLine(n); if (t) out.push(`## ${t}`); }
     else if (tag === 'HR') out.push('---');
+    else if (tag === 'TABLE') {
+      const rows = [...n.rows].map((tr) => [...tr.cells].map((c) => inlineMd(c).replace(/\s*\n\s*/g, ' ').trim()));
+      const cols = Math.max(0, ...rows.map((r) => r.length));
+      if (rows.length && cols) {
+        const line = (r) => `| ${Array.from({ length: cols }, (_, k) => r[k] || ' ').join(' | ')} |`;
+        out.push([line(rows[0]), `|${' --- |'.repeat(cols)}`, ...rows.slice(1).map(line)].join('\n'));
+      }
+    }
     else if (tag === 'PRE') out.push('```\n' + n.textContent.replace(/```/g, "'''") + '\n```');
     else if (tag === 'UL' || tag === 'OL') {
       // 入れ子の箇条書きは1段にならす
@@ -284,11 +336,119 @@ function insertImage(area, src) {
   placeCaret(next);
 }
 
+/** 見出し行つきの表（3列 × 見出し + 2行）を入れる */
+function insertTable(area) {
+  const table = document.createElement('table');
+  const tbody = table.createTBody();
+  for (let r = 0; r < 3; r += 1) {
+    const tr = tbody.insertRow();
+    for (let c = 0; c < 3; c += 1) {
+      const cell = document.createElement(r === 0 ? 'th' : 'td');
+      if (r === 0) cell.textContent = `見出し${c + 1}`;
+      else cell.appendChild(document.createElement('br'));
+      tr.appendChild(cell);
+    }
+  }
+  const block = currentBlock(area);
+  const blockIsEmpty = block && block.nodeType === Node.ELEMENT_NODE && !block.textContent.trim() && !block.querySelector('img');
+  if (blockIsEmpty) block.replaceWith(table);
+  else if (block) block.after(table);
+  else area.appendChild(table);
+  if (!table.nextSibling) {
+    const p = document.createElement('p');
+    p.appendChild(document.createElement('br'));
+    table.after(p);
+  }
+  const first = table.rows[0].cells[0];
+  const r = document.createRange();
+  r.selectNodeContents(first);
+  getSelection().removeAllRanges();
+  getSelection().addRange(r);
+}
+
+const newCell = (header) => {
+  const c = document.createElement(header ? 'th' : 'td');
+  c.appendChild(document.createElement('br'));
+  return c;
+};
+
+function tableOp(area, op) {
+  const cell = closestIn(area, 'TD') || closestIn(area, 'TH');
+  if (!cell) return;
+  const tr = cell.parentNode;
+  const table = closestIn(area, 'TABLE');
+  const col = cell.cellIndex;
+  const rows = [...table.rows];
+  switch (op) {
+    case 'row-add': {
+      const row = document.createElement('tr');
+      for (let k = 0; k < rows[0].cells.length; k += 1) row.appendChild(newCell(false));
+      tr.after(row);
+      placeCaret(row.cells[Math.min(col, row.cells.length - 1)]);
+      break;
+    }
+    case 'col-add':
+      rows.forEach((r, i) => r.cells[Math.min(col, r.cells.length - 1)].after(newCell(i === 0)));
+      placeCaret(tr.cells[col + 1]);
+      break;
+    case 'row-del':
+      if (tr.rowIndex === 0) throw new Error('見出しの行は消せません（表ごと消すときは「表を削除」）');
+      {
+        const idx = tr.rowIndex;
+        tr.remove();
+        placeCaret(table.rows[Math.min(idx, table.rows.length - 1)].cells[0]);
+      }
+      break;
+    case 'col-del':
+      if (rows[0].cells.length <= 1) throw new Error('列が1つだけの表は「表を削除」で消してください');
+      rows.forEach((r) => r.cells[col]?.remove());
+      placeCaret(tr.cells[Math.max(0, col - 1)]);
+      break;
+    case 'table-del': {
+      const next = table.nextSibling;
+      table.remove();
+      if (next) placeCaret(next);
+      break;
+    }
+  }
+}
+
+/** 表の中で Tab / Enter を押したときに、次のセル・下のセルへ移る（最後なら行を足す） */
+function moveInTable(area, e) {
+  const cell = closestIn(area, 'TD') || closestIn(area, 'TH');
+  if (!cell) return false;
+  const table = closestIn(area, 'TABLE');
+  const cellsList = [...table.querySelectorAll('th, td')];
+  let target;
+  if (e.key === 'Tab') {
+    const i = cellsList.indexOf(cell) + (e.shiftKey ? -1 : 1);
+    if (i < 0) return true;
+    if (i >= cellsList.length) { tableOp(area, 'row-add'); target = table.rows[table.rows.length - 1].cells[0]; }
+    else target = cellsList[i];
+  } else {
+    const below = table.rows[cell.parentNode.rowIndex + 1];
+    if (!below) { tableOp(area, 'row-add'); return true; }
+    target = below.cells[Math.min(cell.cellIndex, below.cells.length - 1)];
+  }
+  // 移った先のセルは中身を選んだ状態にする（そのまま打てば置きかわる）
+  const r = document.createRange();
+  r.selectNodeContents(target);
+  getSelection().removeAllRanges();
+  getSelection().addRange(r);
+  return true;
+}
+
 function setupEditor(ed) {
   const ta = ed.querySelector('textarea');
   const area = ed.querySelector('.rte-area');
   const toolbar = ed.querySelector('.rte-toolbar');
   const count = ed.querySelector('.rte-count');
+  const tableTools = ed.querySelector('.rte-tabletools');
+  const pops = [...ed.querySelectorAll('.rte-pop')];
+  const closePops = () => {
+    for (const pop of pops) pop.hidden = true;
+    for (const b of ed.querySelectorAll('[data-pop]')) b.setAttribute('aria-expanded', 'false');
+  };
   const max = Number(ed.dataset.max);
   const allowImages = ed.dataset.images === '1';
 
@@ -318,10 +478,18 @@ function setupEditor(ed) {
       bold: document.queryCommandState('bold'),
       italic: document.queryCommandState('italic'),
       link: !!closestIn(area, 'A'),
+      table: !!closestIn(area, 'TABLE'),
     };
+    tableTools.hidden = !state.table;
     for (const b of toolbar.querySelectorAll('[data-cmd]')) b.setAttribute('aria-pressed', String(!!state[b.dataset.cmd]));
   };
   area.addEventListener('input', sync);
+  area.addEventListener('keydown', (e) => {
+    if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && !e.isComposing && closestIn(area, 'TABLE')) {
+      if (moveInTable(area, e)) { e.preventDefault(); sync(); }
+    }
+  });
+  document.addEventListener('click', (e) => { if (!ed.contains(e.target)) closePops(); });
   document.addEventListener('selectionchange', () => {
     if (area.contains(getSelection().anchorNode)) refreshButtons();
   });
@@ -346,12 +514,39 @@ function setupEditor(ed) {
   const imageFiles = (list) => [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
 
   // ボタンを押してもエディタの選択範囲が外れないようにする
-  toolbar.addEventListener('mousedown', (e) => { if (e.target.closest('[data-cmd]')) e.preventDefault(); });
-  toolbar.addEventListener('click', guard(async (e) => {
+  ed.addEventListener('mousedown', (e) => { if (e.target.closest('[data-cmd], [data-pop]')) e.preventDefault(); });
+  ed.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pop]');
+    if (!b) return;
+    const pop = ed.querySelector(`.rte-pop[data-for="${b.dataset.pop}"]`);
+    const open = pop.hidden;
+    closePops();
+    pop.hidden = !open;
+    b.setAttribute('aria-expanded', String(open));
+  });
+  ed.addEventListener('click', guard(async (e) => {
     const b = e.target.closest('[data-cmd]');
     if (!b) return;
     area.focus();
+    const v = b.dataset.value;
     switch (b.dataset.cmd) {
+      case 'color':
+        document.execCommand('styleWithCSS', false, false);
+        document.execCommand('foreColor', false, v ? getComputedStyle(b.querySelector('.swatch')).color : getComputedStyle(area).color);
+        closePops();
+        break;
+      case 'size':
+        document.execCommand('styleWithCSS', false, false);
+        document.execCommand('fontSize', false, v || '3');
+        closePops();
+        break;
+      case 'table':
+        if (closestIn(area, 'TABLE')) throw new Error('表の中に表は入れられません');
+        insertTable(area);
+        break;
+      case 'row-add': case 'col-add': case 'row-del': case 'col-del': case 'table-del':
+        tableOp(area, b.dataset.cmd);
+        break;
       case 'h2': toggleBlock('H2'); break;
       case 'h3': toggleBlock('H3'); break;
       case 'quote': toggleBlock('BLOCKQUOTE'); break;

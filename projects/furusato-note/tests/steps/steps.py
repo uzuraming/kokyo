@@ -976,3 +976,9 @@ def _(ctx, name, n, pref, target, title):
 def _(ctx, title, n):
     ctx.res = Client(srv(ctx)).get(f"/t/{thread_id(ctx, title)}")
     assert len(re.findall(r'<img src="/img/', article_html(ctx))) == int(n), article_html(ctx)
+
+
+@then(rf'本文の {q("text")} は {q("cls")} で表示される')
+def _(ctx, text, cls):
+    html = article_html(ctx)
+    assert f'<span class="{cls}">{text}</span>' in html, html
