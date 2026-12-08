@@ -572,11 +572,11 @@ async function showMe() {
       }),
     }, 'ログアウト'),
     h('h2.section', '退会する'),
-    h('p.hint', '退会すると、これまでに書いた投稿・返信・掲示板の書きこみはすべて非公開になり、元に戻せません。同じ Google アカウントでログインすると、新しく登録しなおすことになります。'),
+    h('p.hint', '退会しても、これまでに書いた投稿・返信・掲示板の書きこみは残り、名前は「退会したユーザー」と表示されます。消したいものは退会する前に削除してください。退会は元に戻せず、同じ Google アカウントでログインすると新しく登録しなおすことになります。'),
     h('button.danger.wide', {
       type: 'button',
       onclick: guard(async () => {
-        if (!confirm('退会しますか？\n書いたものはすべて非公開になり、元に戻せません。')) return;
+        if (!confirm('退会しますか？\n書いたものは「退会したユーザー」として残ります。消したいものは先に削除してください。')) return;
         if (!confirm(`${me.nickname}さんのアカウントを削除します。本当によろしいですか？`)) return;
         await api('DELETE', '/me', { confirm: true });
         state.me = null;

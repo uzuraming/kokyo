@@ -25,7 +25,8 @@ type ThreadRow = {
 
 const THREAD_COLUMNS = `
   t.id, t.title, t.body, t.kind, t.origin_region, t.origin_pref, t.residence_pref,
-  t.user_id, u.nickname, u.kind AS author_kind, u.role,
+  -- 退会した人は「退会したユーザー」とだけ出す（区分・運営の印は出さない）
+  t.user_id, u.nickname, CASE WHEN u.deleted_at IS NULL THEN u.kind ELSE '' END AS author_kind, CASE WHEN u.deleted_at IS NULL THEN u.role ELSE 'user' END AS role,
   t.solved_reply_id, t.reply_count, t.last_activity_at, t.created_at`;
 
 function toThread(r: ThreadRow): ThreadItem {
@@ -102,7 +103,8 @@ export type ReplyItem = {
 
 export async function threadReplies(db: D1Database, t: ThreadItem, viewer: User | null): Promise<ReplyItem[]> {
   const binds: unknown[] = [t.id];
-  let sql = `SELECT r.id, r.body, r.created_at, r.user_id, u.nickname, u.kind, u.role
+  let sql = `SELECT r.id, r.body, r.created_at, r.user_id, u.nickname,
+      CASE WHEN u.deleted_at IS NULL THEN u.kind ELSE '' END AS kind, CASE WHEN u.deleted_at IS NULL THEN u.role ELSE 'user' END AS role
     FROM board_replies r JOIN users u ON u.id = r.user_id WHERE r.thread_id = ? AND r.deleted_at IS NULL`;
   sql += blockClause(viewer, 'r.user_id', binds);
   sql += ' ORDER BY r.created_at ASC LIMIT 500';

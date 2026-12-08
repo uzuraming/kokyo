@@ -19,7 +19,7 @@ type PostRow = {
 };
 
 const POST_COLUMNS = `
-  p.id, p.user_id AS author_id, u.nickname, p.author_kind, p.type, p.audience,
+  p.id, p.user_id AS author_id, u.nickname, CASE WHEN u.deleted_at IS NULL THEN p.author_kind ELSE '' END AS author_kind, p.type, p.audience,
   p.city_code, p.hometown_pref, p.body, p.category, p.expires_at,
   p.solved_reply_id, p.reply_count, p.created_at,
   EXISTS(SELECT 1 FROM reactions r WHERE r.post_id = p.id AND r.user_id = ? AND r.kind = 'wakaru')   AS my_wakaru,
@@ -178,7 +178,7 @@ postRoutes.get('/posts/:id', async (c) => {
   const me = requireUser(c);
   const post = await loadVisiblePost(c.env.DB, me, c.req.param('id'));
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.user_id AS author_id, u.nickname, u.kind AS author_kind, r.body, r.created_at
+    `SELECT r.id, r.user_id AS author_id, u.nickname, CASE WHEN u.deleted_at IS NULL THEN u.kind ELSE '' END AS author_kind, r.body, r.created_at
        FROM replies r JOIN users u ON u.id = r.user_id
       WHERE r.post_id = ? AND r.deleted_at IS NULL
         AND r.user_id NOT IN (SELECT blocked_user_id FROM blocks WHERE user_id = ?)

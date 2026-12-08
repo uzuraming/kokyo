@@ -1028,10 +1028,13 @@ def _(ctx, title, n):
     assert row[0] == int(n), row
 
 
-@then(rf'スレッド {q("title")} は解決していない状態に戻っている')
-def _(ctx, title):
-    row = db_exec(ctx, "SELECT solved_reply_id FROM board_threads WHERE id = ?", thread_id(ctx, title))[0]
-    assert row[0] is None, row
+@then(r'投稿者は "退会したユーザー" と表示され、区分は出ない')
+def _(ctx):
+    assert ctx.res.status == 200, ctx.res
+    meta = re.search(r'<article class="card detail[^"]*"[^>]*>.*?<div class="meta">(.*?)</div>', ctx.res.raw, re.S)
+    assert meta, "投稿者の欄がありません"
+    text = html_lib.unescape(re.sub(r"<[^>]+>", " ", meta.group(1)))
+    assert "退会したユーザー" in text and "移住組" not in text and "学生" not in text, text
 
 
 @when(rf'(?:ログインしていない人が|(?P<name>"[^"]*") が) 削除依頼のページから {q("url")} について {q("body")} と送る')
