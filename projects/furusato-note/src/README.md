@@ -136,7 +136,7 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 - 応答ヘッダー `X-Page-Cache: HIT / MISS` で確かめられる
 - **注意 1**: Cache API は `*.workers.dev` では動かない。カスタムドメインで公開する
 - **注意 2**: 消すのは書きこみを受けたデータセンターの分だけ。ほかの地域のデータセンターには最大 `PAGE_CACHE_TTL` 秒、古いページが残る。
-  削除依頼の対応などですぐ消す必要が出たら、Cloudflare の purge API（ゾーン単位）を呼ぶ処理を足す
+  これは許容すると決めた（Q-15）。保持時間を延ばすときや、すぐ全体から消す必要が出たときは Cloudflare の purge API を呼ぶ処理を足す
 - 開発用: `DEV_LOGIN=1` のときだけ `POST /auth/dev-cache-reset` でキャッシュをまとめて捨てられる（テストのリセット用）
 
 ### 日本地図
