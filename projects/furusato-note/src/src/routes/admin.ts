@@ -3,6 +3,7 @@ import type { AppEnv, User } from '../types';
 import { requireUser } from '../auth';
 import { bad, now, oneOf } from '../lib/util';
 import { removeBoardReply } from './board';
+import { purgeThreadPages } from '../lib/pagecache';
 
 // 通報の管理（role = 'admin' のユーザーだけ）
 // 管理者は DB で直接 role を変える：
@@ -110,6 +111,7 @@ adminRoutes.post('/admin/reports/:id', async (c) => {
 
   const t = now();
   const stmts: D1PreparedStatement[] = [];
+  const purgeThreads: string[] = []; // 公開ページのキャッシュを消すスレッド
 
   if (removeContent) {
     if (report.target_type === 'post') {
@@ -126,10 +128,14 @@ adminRoutes.post('/admin/reports/:id', async (c) => {
       }
     } else if (report.target_type === 'board_thread') {
       stmts.push(db.prepare('UPDATE board_threads SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').bind(t, report.target_id));
+      purgeThreads.push(report.target_id);
     } else if (report.target_type === 'board_reply') {
       const r = await db.prepare('SELECT thread_id FROM board_replies WHERE id = ? AND deleted_at IS NULL')
         .bind(report.target_id).first<{ thread_id: string }>();
-      if (r) stmts.push(...removeBoardReply(db, report.target_id, r.thread_id));
+      if (r) {
+        stmts.push(...removeBoardReply(db, report.target_id, r.thread_id));
+        purgeThreads.push(r.thread_id);
+      }
     } else {
       bad('ユーザーの通報では、投稿の削除ではなく利用停止を選んでください');
     }
@@ -161,6 +167,7 @@ adminRoutes.post('/admin/reports/:id', async (c) => {
     ).bind(action === 'resolve' ? 'resolved' : 'dismissed', me.id, t, report.target_type, report.target_id),
   );
   await db.batch(stmts);
+  await purgeThreadPages(c, purgeThreads);
   return c.json({ ok: true });
 });
 

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
 import type { AppEnv } from '../types';
 import { requireUser, SESSION_COOKIE } from '../auth';
+import { purgeThreadPages } from '../lib/pagecache';
 import { bad, now, match, CITY_RE, CITY_CHANGE_INTERVAL, WITHDRAWN_NICKNAME } from '../lib/util';
 
 export const accountRoutes = new Hono<AppEnv>();
@@ -54,5 +55,11 @@ accountRoutes.delete('/me', async (c) => {
     db.prepare('UPDATE users SET nickname = ?, deleted_at = ? WHERE id = ?').bind(WITHDRAWN_NICKNAME, t, me.id),
   ]);
   deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  // 名前が「退会したユーザー」に変わるので、書いていたスレッドのページのキャッシュを消す（多い場合は残りは時間切れを待つ）
+  const { results } = await db.prepare(
+    `SELECT id FROM board_threads WHERE user_id = ? AND deleted_at IS NULL
+     UNION SELECT thread_id FROM board_replies WHERE user_id = ? AND deleted_at IS NULL LIMIT 100`,
+  ).bind(me.id, me.id).all<{ id: string }>();
+  await purgeThreadPages(c, results.map((r) => r.id));
   return c.json({ ok: true });
 });

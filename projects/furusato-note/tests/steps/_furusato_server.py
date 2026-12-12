@@ -49,6 +49,10 @@ class Server:
         with self.db() as conn:
             for t in TABLES:
                 conn.execute(f"DELETE FROM {t}")
+        # 公開ページのキャッシュも空にする（前のシナリオのページが残らないように）
+        req = urllib.request.Request(self.base_url + "/auth/dev-cache-reset", data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
 
     def stop(self):
         if self.proc and self.proc.poll() is None:

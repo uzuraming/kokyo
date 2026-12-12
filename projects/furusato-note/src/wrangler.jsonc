@@ -37,7 +37,9 @@
 
   "vars": {
     "APP_ORIGIN": "http://localhost:8787",
-    "DEV_LOGIN": "0"
+    "DEV_LOGIN": "0",
+    // ログインしていない人に返す公開ページを、データセンターごとにためておく秒数（"0" で止める）
+    "PAGE_CACHE_TTL": "300"
   }
   // 秘密情報は `wrangler secret put GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` で登録
   // ローカルでは .dev.vars に書く（.dev.vars.example を参照）

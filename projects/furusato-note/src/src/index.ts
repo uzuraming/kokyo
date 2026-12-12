@@ -10,7 +10,8 @@ import { boardRoutes } from './routes/board';
 import { pageRoutes } from './pages/routes';
 import { legalRoutes } from './pages/legal';
 import { imageApi, imageServe, cleanupImages } from './routes/images';
-import { now, DAY, CITY_CHANGE_INTERVAL } from './lib/util';
+import { now, DAY, CITY_CHANGE_INTERVAL, bad } from './lib/util';
+import { pageCache, resetPageCacheForDev } from './lib/pagecache';
 
 const app = new Hono<AppEnv>();
 
@@ -34,6 +35,13 @@ app.use('*', async (c, next) => {
   }
 });
 app.use('*', loadUser);
+app.use('*', pageCache);
+// 開発・テスト用：公開ページのキャッシュを空にする（DEV_LOGIN=1 のときだけ）
+app.post('/auth/dev-cache-reset', (c) => {
+  if (c.env.DEV_LOGIN !== '1') bad('見つかりません', 404);
+  resetPageCacheForDev();
+  return c.json({ ok: true });
+});
 app.route('/auth', authRoutes);
 
 const api = new Hono<AppEnv>();

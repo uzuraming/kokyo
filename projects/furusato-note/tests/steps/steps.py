@@ -1090,3 +1090,25 @@ def _(ctx, header, value):
 @when(rf'{q("name")} が スレッド {q("title")} を削除しようとする')
 def _(ctx, name, title):
     ctx.res = user(ctx, name).request("DELETE", f"/api/board/threads/{thread_id(ctx, title)}")
+
+
+# ---- 公開ページのキャッシュ ------------------------------------------------------
+
+@then(r'ページは新しく作られる')
+def _(ctx):
+    assert ctx.res.headers.get("X-Page-Cache") == "MISS", dict(ctx.res.headers)
+
+
+@then(r'ページはためておいたものから返る')
+def _(ctx):
+    assert ctx.res.headers.get("X-Page-Cache") == "HIT", dict(ctx.res.headers)
+
+
+@then(r'ページはためておいたものを使わない')
+def _(ctx):
+    assert ctx.res.headers.get("X-Page-Cache") is None, dict(ctx.res.headers)
+
+
+@when(rf'{q("name")} が {q("path")} を開く')
+def _(ctx, name, path):
+    ctx.res = user(ctx, name).get(path)

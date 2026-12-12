@@ -4,6 +4,7 @@ import { requireUser } from '../auth';
 import { bad, now, uuid, text, oneOf, hasLink, DAY } from '../lib/util';
 import { originFromSlug, PREF_BY_SLUG, validBoard } from '../lib/geo';
 import { imageIdsIn } from '../lib/markdown';
+import { purgePages, purgeThreadPages, threadPagePaths } from '../lib/pagecache';
 
 // 公開掲示板の書き込み API（読むのは SSR の公開ページ）。書けるのはログインした人だけ。
 // 管理者は初期データを入れるため、連投・リンクの制限を受けない（画面には「運営」と出る）。
@@ -84,6 +85,7 @@ boardRoutes.post('/board/threads', async (c) => {
     ...imageIds.map((imageId) =>
       db.prepare('UPDATE board_images SET thread_id = ? WHERE id = ? AND user_id = ? AND thread_id IS NULL').bind(id, imageId, me.id)),
   ]);
+  purgePages(c, threadPagePaths(id, origin.region.slug, origin.type === 'pref' ? origin.pref.code : null, to.code));
   return c.json({ id, url: `/t/${id}` }, 201);
 });
 
@@ -94,6 +96,7 @@ boardRoutes.delete('/board/threads/:id', async (c) => {
     'UPDATE board_threads SET deleted_at = ? WHERE id = ? AND (user_id = ? OR ?) AND deleted_at IS NULL',
   ).bind(now(), c.req.param('id'), me.id, isAdmin(me) ? 1 : 0).run();
   if (!res.meta.changes) bad('スレッドが見つかりません', 404);
+  await purgeThreadPages(c, [c.req.param('id')]);
   return c.json({ ok: true });
 });
 
@@ -119,6 +122,7 @@ boardRoutes.post('/board/threads/:id/replies', async (c) => {
     c.env.DB.prepare('UPDATE board_threads SET reply_count = reply_count + 1, last_activity_at = ? WHERE id = ?')
       .bind(t, thread.id),
   ]);
+  await purgeThreadPages(c, [thread.id]);
   return c.json({ id }, 201);
 });
 
@@ -129,6 +133,7 @@ boardRoutes.delete('/board/replies/:id', async (c) => {
   ).bind(c.req.param('id'), me.id, isAdmin(me) ? 1 : 0).first<{ thread_id: string }>();
   if (!r) bad('返信が見つかりません', 404);
   await c.env.DB.batch(removeBoardReply(c.env.DB, c.req.param('id'), r.thread_id));
+  await purgeThreadPages(c, [r.thread_id]);
   return c.json({ ok: true });
 });
 
@@ -149,6 +154,7 @@ boardRoutes.post('/board/threads/:id/solve', async (c) => {
   const b = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
   if (b.reply_id === null) {
     await c.env.DB.prepare('UPDATE board_threads SET solved_reply_id = NULL WHERE id = ?').bind(thread.id).run();
+    purgePages(c, [`/t/${thread.id}`]);
     return c.json({ ok: true });
   }
   const reply = await c.env.DB.prepare(
@@ -156,5 +162,6 @@ boardRoutes.post('/board/threads/:id/solve', async (c) => {
   ).bind(String(b.reply_id), thread.id).first();
   if (!reply) bad('回答が見つかりません', 404);
   await c.env.DB.prepare('UPDATE board_threads SET solved_reply_id = ? WHERE id = ?').bind(String(b.reply_id), thread.id).run();
+  await purgeThreadPages(c, [thread.id]); // 掲示板の一覧にも「解決」の印が出る
   return c.json({ ok: true });
 });

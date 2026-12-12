@@ -41,6 +41,8 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 npm run deploy
 ```
 
+ページのキャッシュは `*.workers.dev` では効かないため、カスタムドメインを割り当てて公開する（下の「ページのキャッシュ」）。
+
 公開したら Google Search Console にサイトを登録し、`<APP_ORIGIN>/sitemap.xml` を送信する。
 
 公開の前に `src/pages/legal.tsx` の `OPERATOR`（運営者名・制定日・管轄裁判所）と、プライバシーポリシーの保存期間を埋め、
@@ -119,7 +121,23 @@ Google Cloud Console で OAuth クライアント（ウェブアプリ）を作�
 - 出身地と同じ県の組み合わせ（`/from/hokkaido/to/hokkaido`）は 404
 - 中身のないページは `noindex, follow`。しきい値は `src/pages/data.ts` の `INDEX_MIN_THREADS`
 - 公開ページには投稿者のニックネームと区分（移住組/学生）だけを出し、住んでいる市は出さない
-- ログイン中はブロックした相手の投稿を出さない。そのため HTML はキャッシュさせない（`no-cache` / `private, no-store`）
+- ログイン中はブロックした相手の投稿を出さない。そのため HTML はブラウザにためさせない（`no-cache` / `private, no-store`）
+
+### ページのキャッシュ（費用と速さ）
+
+ログインしていない人（検索エンジンを含む）が見る公開ページは、Cloudflare の Cache API（`caches.default`）に
+ためて返す。D1 を読まず Worker の CPU もほぼ使わないので、検索から人が来ても費用が増えにくい（`src/lib/pagecache.ts`）。
+
+- 対象: `/`、`/from/…`、`/to/…`、`/t/…`、`/terms`、`/privacy`、`/sitemap.xml`、`/robots.txt`。200 と 404 だけをためる
+- ためない: ログイン中（`sid` クッキーあり）、GET 以外、`/contact` `/search` `/app` `/api` `/auth` `/img`
+- ためる時間: `wrangler.jsonc` の `vars.PAGE_CACHE_TTL`（秒、【仮】300）。`"0"` でキャッシュを切る
+- ブラウザ側は `no-cache` のまま。ためるのはエッジだけ
+- 書きこみ・削除・解決・管理者の削除・退会のときは、関係するページ（スレッド、掲示板、地域の掲示板、ハブ、トップ、sitemap）をその場で消す
+- 応答ヘッダー `X-Page-Cache: HIT / MISS` で確かめられる
+- **注意 1**: Cache API は `*.workers.dev` では動かない。カスタムドメインで公開する
+- **注意 2**: 消すのは書きこみを受けたデータセンターの分だけ。ほかの地域のデータセンターには最大 `PAGE_CACHE_TTL` 秒、古いページが残る。
+  削除依頼の対応などですぐ消す必要が出たら、Cloudflare の purge API（ゾーン単位）を呼ぶ処理を足す
+- 開発用: `DEV_LOGIN=1` のときだけ `POST /auth/dev-cache-reset` でキャッシュをまとめて捨てられる（テストのリセット用）
 
 ### 日本地図
 
@@ -209,6 +227,7 @@ src/lib/markdown.ts      マークダウン → HTML（安全な記法だけ）
 src/lib/image.ts         画像の形式判定とメタデータの除去
 src/lib/geo.ts           都道府県・地方区分・URL の slug
 src/lib/util.ts          入力チェックと共通処理
+src/lib/pagecache.ts     公開ページのキャッシュと、書きこみ時の消しこみ
 migrations/              テーブル定義（0001 初期、0002 引っ越し・通報の管理、0003 公開掲示板、0004 掲示板の画像、0005 規約への同意・退会・問い合わせ）
 public/                  アプリ（index.html / app.js / labels.js）、公開ページ用の board.js、共通の style.css
 ```
